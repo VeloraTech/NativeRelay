@@ -45,9 +45,10 @@ Resource snapshots expose aggregate `disk_read_bytes_per_sec` and
 over the latest sampling interval, not lifetime totals or disk capacity.
 
 On Linux, NativeRelay reads cumulative sector counters from `/proc/diskstats`
-and converts the kernel's 512-byte sectors into bytes. It excludes partitions
-(using `/sys/class/block` where available) and common virtual or stacked
-block-device names to reduce double-counting. The first sample establishes a
+and converts the kernel's 512-byte sectors into bytes. It uses
+`/sys/class/block` to exclude partitions and common virtual or stacked
+block-device names to reduce double-counting. If sysfs partition metadata is
+unavailable, it reports `null` rather than risk double-counting. The first sample establishes a
 baseline and returns `null`; later samples calculate counter deltas divided
 by elapsed monotonic time. Counter resets or invalid intervals return
 `null` and establish a new baseline.
