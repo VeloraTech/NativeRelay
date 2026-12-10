@@ -381,9 +381,6 @@ class WindowsHardwareAdapter(HardwareAdapter):
         vendor_raw = self._registry_value(
             winreg.HKEY_LOCAL_MACHINE, processor_key, "VendorIdentifier"
         ) or ""
-        max_mhz = self._registry_value(
-            winreg.HKEY_LOCAL_MACHINE, processor_key, "~MHz"
-        )
         logical_count = os.cpu_count() or 1
 
         if brand:
@@ -391,13 +388,11 @@ class WindowsHardwareAdapter(HardwareAdapter):
                 vendor=self._map_cpu_vendor(str(vendor_raw)),
                 brand=str(brand).strip(),
                 logical_count=logical_count,
-                # Physical core topology is not inferred from logical count.
-                # Keep it unknown rather than requiring WMI for this field.
+                # The registry's ~MHz value is not a guaranteed maximum clock.
+                # Physical topology and maximum frequency remain unknown rather
+                # than being guessed from the logical processor count.
                 physical_count=None,
-                max_frequency_mhz=(
-                    float(max_mhz) if isinstance(max_mhz, (int, float)) and max_mhz > 0
-                    else None
-                ),
+                max_frequency_mhz=None,
                 availability=Availability.AVAILABLE,
             )
 
@@ -457,12 +452,53 @@ class WindowsHardwareAdapter(HardwareAdapter):
         return MemoryInfo(total_bytes=0, availability=Availability.UNAVAILABLE)
 
     def _collect_gpus(self):
-        records = self._wmi("SELECT Name, AdapterRAM, VideoProcessor, DriverVersion FROM Win32_VideoController")
+        """Enumerate display adapters with the native Windows display API first."""
         devices = []
+        index = 0
+        while True:
+            display = _DISPLAY_DEVICEW()
+            display.cb = ctypes.sizeof(_DISPLAY_DEVICEW)
+            try:
+                found = user32.EnumDisplayDevicesW(
+                    None, index, ctypes.byref(display), 0
+                )
+            except (AttributeError, OSError):
+                break
+            if not found:
+                break
+            model = str(display.DeviceString).strip()
+            if model:
+                device_id = str(display.DeviceID).upper()
+                vendor_raw = (
+                    "nvidia" if "VEN_10DE" in device_id
+                    else "amd" if "VEN_1002" in device_id or "VEN_1022" in device_id
+                    else "intel" if "VEN_8086" in device_id
+                    else "qualcomm" if "VEN_5143" in device_id
+                    else model.lower()
+                )
+                devices.append(GpuDevice(
+                    vendor=self._map_gpu_vendor(vendor_raw),
+                    model=model,
+                    # EnumDisplayDevices identifies adapters but does not
+                    # provide reliable dedicated/shared VRAM or driver data.
+                    vram_bytes=None,
+                    driver_version=None,
+                    availability=Availability.AVAILABLE,
+                ))
+            index += 1
+
+        if devices:
+            return tuple(devices)
+
+        # Optional OS management fallback supplies fields the display API
+        # does not expose, when the provider is available.
+        records = self._wmi(
+            "SELECT Name, AdapterRAM, VideoProcessor, DriverVersion "
+            "FROM Win32_VideoController"
+        )
         for rec in records:
             model = rec.get("Name") or "unknown"
             vendor_raw = (rec.get("VideoProcessor") or "").lower()
-            vendor = self._map_gpu_vendor(vendor_raw)
             vram = rec.get("AdapterRAM")
             # Win32_VideoController.AdapterRAM is a 32-bit field; maxed values
             # cannot describe modern GPUs with more than 4 GiB of dedicated VRAM.
@@ -470,7 +506,7 @@ class WindowsHardwareAdapter(HardwareAdapter):
                           and 0 < int(vram) < 0xFFFFFFFF else None)
             driver = rec.get("DriverVersion")
             devices.append(GpuDevice(
-                vendor=vendor,
+                vendor=self._map_gpu_vendor(vendor_raw),
                 model=model,
                 vram_bytes=vram_bytes,
                 driver_version=driver if isinstance(driver, str) else None,
