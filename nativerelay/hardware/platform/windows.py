@@ -6,14 +6,11 @@ No third-party dependencies. Admin is not required for ordinary fields.
 from __future__ import annotations
 
 import ctypes
-import json
 import os
 import platform
-import subprocess
 import winreg
 from ...metrics import (
-    CpuUsageSampler, NetworkIoSampler, parse_windows_filesystem_disk_rates,
-    sum_windows_physical_disk_rates,
+    CpuUsageSampler, NetworkIoSampler, sum_windows_physical_disk_rates,
 )
 from ctypes import wintypes
 
@@ -40,6 +37,98 @@ from .base import HardwareAdapter
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 iphlpapi = ctypes.WinDLL("iphlpapi", use_last_error=True)
+
+pdh = ctypes.WinDLL("pdh", use_last_error=True)
+
+PDH_FMT_DOUBLE = 0x00000200
+PDH_CSTATUS_VALID_DATA = 0
+PDH_CSTATUS_NEW_DATA = 1
+
+
+class _PDH_VALUE_UNION(ctypes.Union):
+    _fields_ = [
+        ("long_value", ctypes.c_long),
+        ("double_value", ctypes.c_double),
+        ("large_value", ctypes.c_longlong),
+        ("ansi_string", ctypes.c_char_p),
+        ("wide_string", ctypes.c_wchar_p),
+    ]
+
+
+class _PDH_FMT_COUNTERVALUE(ctypes.Structure):
+    _fields_ = [
+        ("CStatus", wintypes.DWORD),
+        ("value", _PDH_VALUE_UNION),
+    ]
+
+
+class _WindowsDiskCounter:
+    """Persistent native PDH query for host-wide filesystem byte rates."""
+
+    _PATHS = (
+        r"\\FileSystem Disk Activity(_Total)\\FileSystem Bytes Read",
+        r"\\FileSystem Disk Activity(_Total)\\FileSystem Bytes Written",
+    )
+
+    def __init__(self):
+        self._query = wintypes.HANDLE()
+        self._counters = []
+        self.available = False
+        try:
+            status = pdh.PdhOpenQueryW(None, 0, ctypes.byref(self._query))
+            if status != 0:
+                return
+            for path in self._PATHS:
+                counter = wintypes.HANDLE()
+                status = pdh.PdhAddEnglishCounterW(
+                    self._query, path, 0, ctypes.byref(counter)
+                )
+                if status != 0:
+                    self.close()
+                    return
+                self._counters.append(counter)
+            # First collection establishes PDH's rate-counter baseline.
+            status = pdh.PdhCollectQueryData(self._query)
+            if status != 0:
+                self.close()
+                return
+            self.available = True
+        except (AttributeError, OSError):
+            self.close()
+
+    def sample(self):
+        if not self.available:
+            return None, None
+        if pdh.PdhCollectQueryData(self._query) != 0:
+            return None, None
+
+        rates = []
+        for counter in self._counters:
+            formatted = _PDH_FMT_COUNTERVALUE()
+            status = pdh.PdhGetFormattedCounterValue(
+                counter, PDH_FMT_DOUBLE, None, ctypes.byref(formatted)
+            )
+            if status != 0 or formatted.CStatus not in (
+                PDH_CSTATUS_VALID_DATA, PDH_CSTATUS_NEW_DATA
+            ):
+                return None, None
+            value = float(formatted.value.double_value)
+            from math import isfinite
+            if not isfinite(value) or value < 0:
+                return None, None
+            rates.append(round(value, 2))
+        return rates[0], rates[1]
+
+    def close(self):
+        self.available = False
+        if self._query:
+            try:
+                pdh.PdhCloseQuery(self._query)
+            except (AttributeError, OSError):
+                pass
+            self._query = wintypes.HANDLE()
+        self._counters.clear()
+
 
 
 class _FILETIME(ctypes.Structure):
@@ -145,6 +234,7 @@ class WindowsHardwareAdapter(HardwareAdapter):
     def __init__(self):
         self._cpu_sampler = CpuUsageSampler()
         self._network_sampler = NetworkIoSampler()
+        self._disk_counter = _WindowsDiskCounter()
 
     def get_hardware_profile(self) -> HardwareProfile:
         os_info = self._collect_os()
@@ -205,47 +295,19 @@ class WindowsHardwareAdapter(HardwareAdapter):
         )
 
     def _collect_disk_io(self):
-        """Read Windows disk rates, falling back to filesystem activity counters."""
+        """Read filesystem byte rates through native PDH, then WMI if unavailable."""
+        if self._disk_counter.available:
+            # PDH maintains a persistent query and computes the formatted rate;
+            # no PowerShell process or per-snapshot counter warm-up is needed.
+            return self._disk_counter.sample()
+
+        # Optional management-provider fallback for Windows installations
+        # without the FileSystem Disk Activity performance counters.
         records = self._wmi(
             "SELECT Name, DiskReadBytesPersec, DiskWriteBytesPersec "
             "FROM Win32_PerfFormattedData_PerfDisk_PhysicalDisk"
         )
-        physical_rates = sum_windows_physical_disk_rates(records)
-        if any(value is not None for value in physical_rates):
-            return physical_rates
-
-        # Some Windows installations do not expose the PhysicalDisk WMI
-        # provider/counter set. The FileSystem Disk Activity _Total counters
-        # are a useful host-wide fallback, but represent filesystem activity
-        # rather than physical-device I/O.
-        return self._collect_filesystem_disk_rates()
-
-    def _collect_filesystem_disk_rates(self):
-        """Return Windows FileSystem Disk Activity rates in bytes per second."""
-        ps = (
-            "$paths = @("
-            r"'\FileSystem Disk Activity(_Total)\FileSystem Bytes Read',"
-            r"'\FileSystem Disk Activity(_Total)\FileSystem Bytes Written'"
-            ");"
-            "Get-Counter -Counter $paths -SampleInterval 1 -MaxSamples 2 | "
-            "Select-Object -Last 1 | ForEach-Object { $_.CounterSamples | "
-            "Select-Object Path, CookedValue, Status } | ConvertTo-Json -Compress"
-        )
-        try:
-            result = subprocess.run(
-                ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ps],
-                capture_output=True, text=True, timeout=8,
-            )
-        except (OSError, subprocess.SubprocessError):
-            return None, None
-        if result.returncode != 0 or not result.stdout.strip():
-            return None, None
-        try:
-            data = json.loads(result.stdout)
-        except json.JSONDecodeError:
-            return None, None
-        records = [data] if isinstance(data, dict) else data if isinstance(data, list) else []
-        return parse_windows_filesystem_disk_rates(records)
+        return sum_windows_physical_disk_rates(records)
 
     def _collect_network_io(self):
         """Read aggregate active-interface byte counters through Windows IP Helper."""
