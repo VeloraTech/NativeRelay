@@ -84,16 +84,16 @@ Partitions are identified through `/sys/class/block`; if that metadata is
 unavailable, Linux disk rates remain `null` rather than risk double-counting.
 Common virtual/stacked devices are also excluded to reduce counting the same
 I/O through both a logical layer and its backing device.
-On Windows the adapter first uses the formatted
-`Win32_PerfFormattedData_PerfDisk_PhysicalDisk` WMI provider and sums
-individual physical-disk instances, excluding its already-aggregated
-`_Total` row. If that provider is unavailable, it reads the
-`FileSystem Disk Activity(_Total)` performance counters through
-`Get-Counter`. For this fallback, Windows' `CookedValue` is already the
-formatted bytes-per-second rate; NativeRelay must not delta the raw value
-again. This fallback measures host-wide filesystem activity, not strictly
-physical-device I/O, and the source distinction is documented rather than
-presented as equivalent hardware telemetry.
+On Windows the adapter first opens the native PDH counters for
+`FileSystem Disk Activity(_Total)` through `ctypes`. The query is persistent
+across resource snapshots: the first collection establishes the rate
+baseline and later collections return PDH-formatted bytes-per-second values.
+No PowerShell process or WMI provider is required for this primary path. If
+the counters are unavailable or invalid, the adapter falls back to the
+optional `Win32_PerfFormattedData_PerfDisk_PhysicalDisk` WMI provider and
+sums physical-device instances, excluding the aggregate `_Total` row. The
+PDH source measures host-wide filesystem activity, not strictly physical
+device I/O; the WMI fallback measures physical-device throughput.
 
 The values are system-wide, not attributed to a process, drive letter,
 mount point, or individual file. A value of `0` means a valid source
