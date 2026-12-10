@@ -1,8 +1,9 @@
 import unittest
 
 from nativerelay.metrics import (
-    CpuUsageSampler, DiskIoSampler, parse_linux_diskstats,
-    sum_windows_physical_disk_rates, parse_windows_filesystem_disk_rates,
+    CpuUsageSampler, DiskIoSampler, NetworkIoSampler, parse_linux_diskstats,
+    parse_linux_network_dev, sum_windows_physical_disk_rates,
+    parse_windows_filesystem_disk_rates,
 )
 
 
@@ -112,6 +113,45 @@ class WindowsFilesystemDiskRateTests(unittest.TestCase):
         ]
         self.assertEqual(parse_windows_filesystem_disk_rates(records), (None, None))
 
+
+
+class NetworkIoSamplerTests(unittest.TestCase):
+    def test_first_sample_establishes_baseline(self):
+        sampler = NetworkIoSampler()
+        self.assertEqual(sampler.sample(1000, 2000, now=1.0), (None, None))
+
+    def test_calculates_received_and_sent_bytes_per_second(self):
+        sampler = NetworkIoSampler()
+        sampler.sample(1000, 2000, now=1.0)
+        self.assertEqual(sampler.sample(5000, 8000, now=3.0), (2000.0, 3000.0))
+
+    def test_counter_reset_reestablishes_baseline(self):
+        sampler = NetworkIoSampler()
+        sampler.sample(1000, 2000, now=1.0)
+        self.assertEqual(sampler.sample(10, 20, now=2.0), (None, None))
+        self.assertEqual(sampler.sample(110, 220, now=3.0), (100.0, 200.0))
+
+    def test_unavailable_source_resets_baseline(self):
+        sampler = NetworkIoSampler()
+        sampler.sample(100, 100, now=1.0)
+        self.assertEqual(sampler.sample(None, None, now=2.0), (None, None))
+        self.assertEqual(sampler.sample(300, 400, now=3.0), (None, None))
+
+
+class LinuxNetworkDevParserTests(unittest.TestCase):
+    def test_aggregates_non_loopback_receive_and_transmit_bytes(self):
+        sample = (
+            "Inter-| Receive | Transmit\\n"
+            " face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\\n"
+            "    lo: 999 10 0 0 0 0 0 0 888 10 0 0 0 0 0 0\\n"
+            "  eth0: 1000 20 0 0 0 0 0 0 2000 30 0 0 0 0 0 0\\n"
+            "  wlan0: 3000 40 0 0 0 0 0 0 4000 50 0 0 0 0 0 0\\n"
+        )
+        self.assertEqual(parse_linux_network_dev(sample), (4000, 6000))
+
+    def test_malformed_or_loopback_only_data_is_unavailable(self):
+        self.assertEqual(parse_linux_network_dev("lo: 1 2 3"), (None, None))
+        self.assertEqual(parse_linux_network_dev("not a counter row"), (None, None))
 
 if __name__ == "__main__":
     unittest.main()
