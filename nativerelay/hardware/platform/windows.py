@@ -62,12 +62,34 @@ class _PDH_FMT_COUNTERVALUE(ctypes.Structure):
     ]
 
 
+# Explicit signatures are important here: ctypes otherwise cannot convert
+# Python strings to the wide-character PDH API parameters.
+pdh.PdhOpenQueryW.argtypes = [
+    wintypes.LPCWSTR, ctypes.c_size_t, ctypes.POINTER(wintypes.HANDLE)
+]
+pdh.PdhOpenQueryW.restype = wintypes.DWORD
+pdh.PdhAddEnglishCounterW.argtypes = [
+    wintypes.HANDLE, wintypes.LPCWSTR, ctypes.c_size_t,
+    ctypes.POINTER(wintypes.HANDLE),
+]
+pdh.PdhAddEnglishCounterW.restype = wintypes.DWORD
+pdh.PdhCollectQueryData.argtypes = [wintypes.HANDLE]
+pdh.PdhCollectQueryData.restype = wintypes.DWORD
+pdh.PdhGetFormattedCounterValue.argtypes = [
+    wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
+    ctypes.POINTER(_PDH_FMT_COUNTERVALUE),
+]
+pdh.PdhGetFormattedCounterValue.restype = wintypes.DWORD
+pdh.PdhCloseQuery.argtypes = [wintypes.HANDLE]
+pdh.PdhCloseQuery.restype = wintypes.DWORD
+
+
 class _WindowsDiskCounter:
     """Persistent native PDH query for host-wide filesystem byte rates."""
 
     _PATHS = (
-        r"\\FileSystem Disk Activity(_Total)\\FileSystem Bytes Read",
-        r"\\FileSystem Disk Activity(_Total)\\FileSystem Bytes Written",
+        r"\FileSystem Disk Activity(_Total)\FileSystem Bytes Read",
+        r"\FileSystem Disk Activity(_Total)\FileSystem Bytes Written",
     )
 
     def __init__(self):
