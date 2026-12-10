@@ -95,3 +95,24 @@ def parse_linux_diskstats(content: str, partitions=()) -> tuple[int | None, int 
     if not valid_devices:
         return None, None
     return read_sectors * 512, write_sectors * 512
+
+
+def sum_windows_physical_disk_rates(records) -> tuple[int | None, int | None]:
+    """Sum per-device Windows formatted counters without double-counting _Total."""
+    read_total = 0
+    write_total = 0
+    found = False
+    for record in records:
+        if str(record.get("Name", "")).strip().lower() == "_total":
+            continue
+        try:
+            read_value = int(record.get("DiskReadBytesPersec"))
+            write_value = int(record.get("DiskWriteBytesPersec"))
+        except (TypeError, ValueError):
+            continue
+        if read_value < 0 or write_value < 0:
+            continue
+        read_total += read_value
+        write_total += write_value
+        found = True
+    return (read_total, write_total) if found else (None, None)
