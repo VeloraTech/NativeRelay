@@ -115,6 +115,7 @@ class WindowsHardwareAdapter(HardwareAdapter):
         memory = self._collect_memory()
         power = self._collect_power()
         cpu_usage = self._collect_cpu_usage()
+        disk_read, disk_write = self._collect_disk_io()
         memory_used = (memory.total_bytes - memory.available_bytes
                        if memory.available_bytes is not None and memory.total_bytes >= memory.available_bytes
                        else None)
@@ -124,7 +125,7 @@ class WindowsHardwareAdapter(HardwareAdapter):
             Availability.AVAILABLE
             if any(value is not None for value in (
                 cpu_usage, memory_used, memory.usage_percent,
-                battery_charge, battery_charging,
+                battery_charge, battery_charging, disk_read, disk_write,
             ))
             else Availability.UNAVAILABLE
         )
@@ -132,8 +133,8 @@ class WindowsHardwareAdapter(HardwareAdapter):
             cpu_usage_percent=cpu_usage,
             memory_usage_bytes=memory_used,
             memory_usage_percent=memory.usage_percent,
-            disk_read_bytes_per_sec=None,
-            disk_write_bytes_per_sec=None,
+            disk_read_bytes_per_sec=disk_read,
+            disk_write_bytes_per_sec=disk_write,
             network_sent_bytes_per_sec=None,
             network_recv_bytes_per_sec=None,
             battery_charge_percent=battery_charge,
@@ -141,6 +142,31 @@ class WindowsHardwareAdapter(HardwareAdapter):
             temperature_celsius=None,
             availability=snapshot_availability,
         )
+
+    def _collect_disk_io(self):
+        """Read formatted physical-disk throughput counters from Windows WMI."""
+        records = self._wmi(
+            "SELECT Name, DiskReadBytesPersec, DiskWriteBytesPersec "
+            "FROM Win32_PerfFormattedData_PerfDisk_PhysicalDisk"
+        )
+        read_total = 0
+        write_total = 0
+        found = False
+        for record in records:
+            # _Total already aggregates the devices; do not add it to them.
+            if str(record.get("Name", "")).strip().lower() == "_total":
+                continue
+            try:
+                read_value = int(record.get("DiskReadBytesPersec"))
+                write_value = int(record.get("DiskWriteBytesPersec"))
+            except (TypeError, ValueError):
+                continue
+            if read_value < 0 or write_value < 0:
+                continue
+            read_total += read_value
+            write_total += write_value
+            found = True
+        return (read_total, write_total) if found else (None, None)
 
     # -- internal helpers --
 
