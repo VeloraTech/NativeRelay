@@ -72,6 +72,34 @@ belongs to the graphics application/runtime and is not inferred from the GPU
 model. Some metrics remain unavailable where Windows/Linux do not expose a
 consistent unprivileged source.
 
+The hardware profile is a snapshot. The watch command emits one resource
+snapshot per line (JSONL when `--json` is supplied). GPU device identity and
+driver information are distinct from a graphics API renderer; renderer selection
+belongs to the graphics application/runtime and is not inferred from the GPU
+model. Some metrics remain unavailable where Windows/Linux do not expose a
+consistent unprivileged source.
+
+### Native-first collection policy
+
+Use OS-provided interfaces before optional packages or command-line tools.
+The Windows adapter now uses the processor registry, processor-topology API,
+display enumeration API, memory/power APIs, IP Helper, and PDH for its core
+CPU/GPU/display/resource fields. WMI remains an optional fallback or
+enrichment source for physical storage inventory, thermal zones, and fields
+not reliably exposed by the simpler Win32 APIs. Do not assume every WMI class
+or provider is present on every Windows installation.
+
+The Linux adapter uses `/proc` and `/sys` for core resource and hardware
+discovery. GPU identity and connected display discovery start with PCI/DRM
+sysfs. A system `pci.ids` database, `lspci`, or `xrandr` may improve names
+or provide fallback details, but basic collection must not require them.
+No third-party Python runtime dependency is introduced by these adapters.
+
+When adding a metric, record the exact OS interface, required permissions,
+scope, counter units, baseline behavior, and unavailable conditions. Prefer
+returning `null`/unavailable over guessing. Keep optional enrichment isolated
+so its absence cannot prevent native collection.
+
 
 ### Disk throughput semantics and validation
 
@@ -84,16 +112,16 @@ Partitions are identified through `/sys/class/block`; if that metadata is
 unavailable, Linux disk rates remain `null` rather than risk double-counting.
 Common virtual/stacked devices are also excluded to reduce counting the same
 I/O through both a logical layer and its backing device.
-On Windows the adapter first uses the formatted
-`Win32_PerfFormattedData_PerfDisk_PhysicalDisk` WMI provider and sums
-individual physical-disk instances, excluding its already-aggregated
-`_Total` row. If that provider is unavailable, it reads the
-`FileSystem Disk Activity(_Total)` performance counters through
-`Get-Counter`. For this fallback, Windows' `CookedValue` is already the
-formatted bytes-per-second rate; NativeRelay must not delta the raw value
-again. This fallback measures host-wide filesystem activity, not strictly
-physical-device I/O, and the source distinction is documented rather than
-presented as equivalent hardware telemetry.
+On Windows the adapter first opens the native PDH counters for
+`FileSystem Disk Activity(_Total)` through `ctypes`. The query is persistent
+across resource snapshots: the first collection establishes the rate
+baseline and later collections return PDH-formatted bytes-per-second values.
+No PowerShell process or WMI provider is required for this primary path. If
+the counters are unavailable or invalid, the adapter falls back to the
+optional `Win32_PerfFormattedData_PerfDisk_PhysicalDisk` WMI provider and
+sums physical-device instances, excluding the aggregate `_Total` row. The
+PDH source measures host-wide filesystem activity, not strictly physical
+device I/O; the WMI fallback measures physical-device throughput.
 
 The values are system-wide, not attributed to a process, drive letter,
 mount point, or individual file. A value of `0` means a valid source
@@ -101,6 +129,31 @@ reported no throughput during the interval; `null` means no valid
 measurement was available (including the first Linux sample, provider
 failure, or an invalid/reset counter interval). The fields remain present
 in JSON so existing consumers retain the same schema.
+
+### Network throughput
+
+`network_recv_bytes_per_sec` and `network_sent_bytes_per_sec` are calculated
+from native cumulative interface byte counters. Linux uses `/proc/net/dev`;
+Windows uses IP Helper `GetIfTable2` through `ctypes`. These paths do not
+require WMI, PowerShell, or third-party Python packages. The first sample is
+a baseline and returns `null`; subsequent samples calculate bytes per second
+using monotonic elapsed time. Loopback is excluded; Windows additionally
+excludes down and tunnel interfaces. Virtual/bridged interfaces can expose
+overlapping counters, so aggregate values may count traffic at multiple
+layers. These are interface totals, not per-process traffic.
+
+Run parser and sampler unit tests with:
+
+```powershell
+python -m unittest discover -s tests -p test_metrics.py -v
+```
+
+On Windows 10/11, run `python -m nativerelay.cli hardware --watch --json`
+for several snapshots. The first snapshot may report `null` for network
+rates because it establishes the baseline. Generate ordinary network
+activity between later snapshots and check that the rates change; an idle
+interface may correctly report zero. On Linux, the same command uses
+`/proc/net/dev`; loopback traffic is intentionally excluded.
 
 Run the deterministic cross-platform sampler and parser tests with:
 

@@ -12,8 +12,7 @@ import platform
 import subprocess
 import winreg
 from ...metrics import (
-    CpuUsageSampler, parse_windows_filesystem_disk_rates,
-    sum_windows_physical_disk_rates,
+    CpuUsageSampler, NetworkIoSampler, sum_windows_physical_disk_rates,
 )
 from ctypes import wintypes
 
@@ -39,6 +38,124 @@ from .base import HardwareAdapter
 
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 user32 = ctypes.WinDLL("user32", use_last_error=True)
+iphlpapi = ctypes.WinDLL("iphlpapi", use_last_error=True)
+
+pdh = ctypes.WinDLL("pdh", use_last_error=True)
+
+PDH_FMT_DOUBLE = 0x00000200
+PDH_CSTATUS_VALID_DATA = 0
+PDH_CSTATUS_NEW_DATA = 1
+
+
+class _PDH_VALUE_UNION(ctypes.Union):
+    _fields_ = [
+        ("long_value", ctypes.c_long),
+        ("double_value", ctypes.c_double),
+        ("large_value", ctypes.c_longlong),
+        ("ansi_string", ctypes.c_char_p),
+        ("wide_string", ctypes.c_wchar_p),
+    ]
+
+
+class _PDH_FMT_COUNTERVALUE(ctypes.Structure):
+    _fields_ = [
+        ("CStatus", wintypes.DWORD),
+        ("value", _PDH_VALUE_UNION),
+    ]
+
+
+# Explicit signatures are important here: ctypes otherwise cannot convert
+# Python strings to the wide-character PDH API parameters.
+pdh.PdhOpenQueryW.argtypes = [
+    wintypes.LPCWSTR, ctypes.c_size_t, ctypes.POINTER(wintypes.HANDLE)
+]
+pdh.PdhOpenQueryW.restype = wintypes.DWORD
+pdh.PdhAddEnglishCounterW.argtypes = [
+    wintypes.HANDLE, wintypes.LPCWSTR, ctypes.c_size_t,
+    ctypes.POINTER(wintypes.HANDLE),
+]
+pdh.PdhAddEnglishCounterW.restype = wintypes.DWORD
+pdh.PdhCollectQueryData.argtypes = [wintypes.HANDLE]
+pdh.PdhCollectQueryData.restype = wintypes.DWORD
+pdh.PdhGetFormattedCounterValue.argtypes = [
+    wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
+    ctypes.POINTER(_PDH_FMT_COUNTERVALUE),
+]
+pdh.PdhGetFormattedCounterValue.restype = wintypes.DWORD
+pdh.PdhCloseQuery.argtypes = [wintypes.HANDLE]
+pdh.PdhCloseQuery.restype = wintypes.DWORD
+
+
+class _WindowsDiskCounter:
+    """Persistent native PDH query for host-wide filesystem byte rates."""
+
+    _PATHS = (
+        r"\FileSystem Disk Activity(_Total)\FileSystem Bytes Read",
+        r"\FileSystem Disk Activity(_Total)\FileSystem Bytes Written",
+    )
+
+    def __init__(self):
+        self._query = wintypes.HANDLE()
+        self._counters = []
+        self.available = False
+        self._primed = False
+        try:
+            status = pdh.PdhOpenQueryW(None, 0, ctypes.byref(self._query))
+            if status != 0:
+                return
+            for path in self._PATHS:
+                counter = wintypes.HANDLE()
+                status = pdh.PdhAddEnglishCounterW(
+                    self._query, path, 0, ctypes.byref(counter)
+                )
+                if status != 0:
+                    self.close()
+                    return
+                self._counters.append(counter)
+            self.available = True
+        except (AttributeError, OSError):
+            self.close()
+
+    def sample(self):
+        if not self.available:
+            return None, None
+        if pdh.PdhCollectQueryData(self._query) != 0:
+            self.close()
+            return None, None
+        if not self._primed:
+            # First collection is only a baseline; a rate needs two samples.
+            self._primed = True
+            return None, None
+
+        rates = []
+        for counter in self._counters:
+            formatted = _PDH_FMT_COUNTERVALUE()
+            status = pdh.PdhGetFormattedCounterValue(
+                counter, PDH_FMT_DOUBLE, None, ctypes.byref(formatted)
+            )
+            if status != 0 or formatted.CStatus not in (
+                PDH_CSTATUS_VALID_DATA, PDH_CSTATUS_NEW_DATA
+            ):
+                self.close()
+                return None, None
+            value = float(formatted.value.double_value)
+            from math import isfinite
+            if not isfinite(value) or value < 0:
+                self.close()
+                return None, None
+            rates.append(round(value, 2))
+        return rates[0], rates[1]
+
+    def close(self):
+        self.available = False
+        if self._query:
+            try:
+                pdh.PdhCloseQuery(self._query)
+            except (AttributeError, OSError):
+                pass
+            self._query = wintypes.HANDLE()
+        self._counters.clear()
+
 
 
 class _FILETIME(ctypes.Structure):
@@ -84,11 +201,75 @@ class _DISPLAY_DEVICEW(ctypes.Structure):
     ]
 
 
+class _MIB_IF_ROW2(ctypes.Structure):
+    """Windows IP Helper interface row (MIB_IF_ROW2)."""
+
+    _fields_ = [
+        ("InterfaceLuid", ctypes.c_ulonglong),
+        ("InterfaceIndex", wintypes.ULONG),
+        ("InterfaceGuid", ctypes.c_byte * 16),
+        ("Alias", wintypes.WCHAR * 257),
+        ("Description", wintypes.WCHAR * 257),
+        ("PhysicalAddressLength", wintypes.ULONG),
+        ("PhysicalAddress", ctypes.c_ubyte * 32),
+        ("PermanentPhysicalAddress", ctypes.c_ubyte * 32),
+        ("Mtu", wintypes.ULONG),
+        ("Type", wintypes.ULONG),
+        ("TunnelType", wintypes.ULONG),
+        ("MediaType", wintypes.ULONG),
+        ("PhysicalMediumType", wintypes.ULONG),
+        ("AccessType", wintypes.ULONG),
+        ("DirectionType", wintypes.ULONG),
+        ("InterfaceAndOperStatusFlags", ctypes.c_ubyte),
+        ("ConnectionType", wintypes.ULONG),
+        ("AdminStatus", wintypes.ULONG),
+        ("OperStatus", wintypes.ULONG),
+        ("OperStatusFlags", wintypes.ULONG),
+        ("XmitLinkSpeed", ctypes.c_ulonglong),
+        ("ReceiveLinkSpeed", ctypes.c_ulonglong),
+        ("InOctets", ctypes.c_ulonglong),
+        ("InUcastPkts", ctypes.c_ulonglong),
+        ("InNUcastPkts", ctypes.c_ulonglong),
+        ("InDiscards", ctypes.c_ulonglong),
+        ("InErrors", ctypes.c_ulonglong),
+        ("InUnknownProtos", ctypes.c_ulonglong),
+        ("InUcastOctets", ctypes.c_ulonglong),
+        ("InMulticastOctets", ctypes.c_ulonglong),
+        ("InBroadcastOctets", ctypes.c_ulonglong),
+        ("OutOctets", ctypes.c_ulonglong),
+        ("OutUcastPkts", ctypes.c_ulonglong),
+        ("OutNUcastPkts", ctypes.c_ulonglong),
+        ("OutDiscards", ctypes.c_ulonglong),
+        ("OutErrors", ctypes.c_ulonglong),
+        ("OutUcastOctets", ctypes.c_ulonglong),
+        ("OutMulticastOctets", ctypes.c_ulonglong),
+        ("OutBroadcastOctets", ctypes.c_ulonglong),
+        ("OutQLen", ctypes.c_ulonglong),
+    ]
+
+
+class _MIB_IF_TABLE2(ctypes.Structure):
+    _fields_ = [
+        ("NumEntries", wintypes.ULONG),
+        ("Table", _MIB_IF_ROW2 * 1),
+    ]
+
+
+iphlpapi.GetIfTable2.argtypes = [
+    ctypes.POINTER(ctypes.POINTER(_MIB_IF_TABLE2))
+]
+iphlpapi.GetIfTable2.restype = wintypes.DWORD
+iphlpapi.FreeMibTable.argtypes = [ctypes.c_void_p]
+iphlpapi.FreeMibTable.restype = None
+
+
 class WindowsHardwareAdapter(HardwareAdapter):
     platform = "windows"
 
     def __init__(self):
         self._cpu_sampler = CpuUsageSampler()
+        self._network_sampler = NetworkIoSampler()
+        self._disk_counter = _WindowsDiskCounter()
 
     def get_hardware_profile(self) -> HardwareProfile:
         os_info = self._collect_os()
@@ -119,6 +300,7 @@ class WindowsHardwareAdapter(HardwareAdapter):
         power = self._collect_power()
         cpu_usage = self._collect_cpu_usage()
         disk_read, disk_write = self._collect_disk_io()
+        network_recv, network_sent = self._collect_network_io()
         memory_used = (memory.total_bytes - memory.available_bytes
                        if memory.available_bytes is not None and memory.total_bytes >= memory.available_bytes
                        else None)
@@ -129,6 +311,7 @@ class WindowsHardwareAdapter(HardwareAdapter):
             if any(value is not None for value in (
                 cpu_usage, memory_used, memory.usage_percent,
                 battery_charge, battery_charging, disk_read, disk_write,
+                network_recv, network_sent,
             ))
             else Availability.UNAVAILABLE
         )
@@ -138,8 +321,8 @@ class WindowsHardwareAdapter(HardwareAdapter):
             memory_usage_percent=memory.usage_percent,
             disk_read_bytes_per_sec=disk_read,
             disk_write_bytes_per_sec=disk_write,
-            network_sent_bytes_per_sec=None,
-            network_recv_bytes_per_sec=None,
+            network_sent_bytes_per_sec=network_sent,
+            network_recv_bytes_per_sec=network_recv,
             battery_charge_percent=battery_charge,
             battery_charging=battery_charging,
             temperature_celsius=None,
@@ -147,47 +330,62 @@ class WindowsHardwareAdapter(HardwareAdapter):
         )
 
     def _collect_disk_io(self):
-        """Read Windows disk rates, falling back to filesystem activity counters."""
+        """Read filesystem byte rates through native PDH, then WMI if unavailable."""
+        if self._disk_counter.available:
+            # PDH maintains a persistent query and computes the formatted rate;
+            # no PowerShell process or per-snapshot counter warm-up is needed.
+            rates = self._disk_counter.sample()
+            if self._disk_counter.available or any(value is not None for value in rates):
+                return rates
+
+        # Optional management-provider fallback for Windows installations
+        # without the FileSystem Disk Activity performance counters.
         records = self._wmi(
             "SELECT Name, DiskReadBytesPersec, DiskWriteBytesPersec "
             "FROM Win32_PerfFormattedData_PerfDisk_PhysicalDisk"
         )
-        physical_rates = sum_windows_physical_disk_rates(records)
-        if any(value is not None for value in physical_rates):
-            return physical_rates
+        return sum_windows_physical_disk_rates(records)
 
-        # Some Windows installations do not expose the PhysicalDisk WMI
-        # provider/counter set. The FileSystem Disk Activity _Total counters
-        # are a useful host-wide fallback, but represent filesystem activity
-        # rather than physical-device I/O.
-        return self._collect_filesystem_disk_rates()
-
-    def _collect_filesystem_disk_rates(self):
-        """Return Windows FileSystem Disk Activity rates in bytes per second."""
-        ps = (
-            "$paths = @("
-            r"'\FileSystem Disk Activity(_Total)\FileSystem Bytes Read',"
-            r"'\FileSystem Disk Activity(_Total)\FileSystem Bytes Written'"
-            ");"
-            "Get-Counter -Counter $paths -SampleInterval 1 -MaxSamples 2 | "
-            "Select-Object -Last 1 | ForEach-Object { $_.CounterSamples | "
-            "Select-Object Path, CookedValue, Status } | ConvertTo-Json -Compress"
-        )
+    def _collect_network_io(self):
+        """Read aggregate active-interface byte counters through Windows IP Helper."""
+        table = ctypes.POINTER(_MIB_IF_TABLE2)()
         try:
-            result = subprocess.run(
-                ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ps],
-                capture_output=True, text=True, timeout=8,
+            result = iphlpapi.GetIfTable2(ctypes.byref(table))
+        except (AttributeError, OSError):
+            self._network_sampler.reset()
+            return None, None
+        if result != 0 or not table:
+            self._network_sampler.reset()
+            return None, None
+
+        received = 0
+        sent = 0
+        found = False
+        try:
+            rows = ctypes.cast(
+                ctypes.addressof(table.contents) + _MIB_IF_TABLE2.Table.offset,
+                ctypes.POINTER(_MIB_IF_ROW2),
             )
-        except (OSError, subprocess.SubprocessError):
+            for index in range(int(table.contents.NumEntries)):
+                row = rows[index]
+                # OperStatus 1 is IfOperStatusUp; type 24 is software loopback.
+                # Tunnel interfaces are excluded to avoid counting the same
+                # traffic again at a virtual tunnel layer.
+                if row.OperStatus != 1 or row.Type == 24 or row.TunnelType != 0:
+                    continue
+                received += int(row.InOctets)
+                sent += int(row.OutOctets)
+                found = True
+        finally:
+            try:
+                iphlpapi.FreeMibTable(table)
+            except (AttributeError, OSError):
+                pass
+
+        if not found:
+            self._network_sampler.reset()
             return None, None
-        if result.returncode != 0 or not result.stdout.strip():
-            return None, None
-        try:
-            data = json.loads(result.stdout)
-        except json.JSONDecodeError:
-            return None, None
-        records = [data] if isinstance(data, dict) else data if isinstance(data, list) else []
-        return parse_windows_filesystem_disk_rates(records)
+        return self._network_sampler.sample(received, sent)
 
     # -- internal helpers --
 
@@ -268,26 +466,94 @@ class WindowsHardwareAdapter(HardwareAdapter):
         return OsInfo(name=name, version=version, architecture=architecture,
                       availability=Availability.AVAILABLE)
 
+    def _physical_core_count(self) -> int | None:
+        """Count processor-core topology through the native Windows API."""
+        try:
+            query = kernel32.GetLogicalProcessorInformationEx
+            query.argtypes = [
+                wintypes.DWORD, ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD)
+            ]
+            query.restype = wintypes.BOOL
+            required = wintypes.DWORD(0)
+            query(0, None, ctypes.byref(required))  # RelationProcessorCore
+            if ctypes.get_last_error() != 122 or required.value < 8:
+                return None
+            buffer = ctypes.create_string_buffer(required.value)
+            if not query(0, buffer, ctypes.byref(required)):
+                return None
+        except (AttributeError, OSError):
+            return None
+
+        # Every SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX record begins with
+        # Relationship (DWORD) and Size (DWORD). Counting core records avoids
+        # depending on processor-group mask layout or logical CPU count.
+        offset = 0
+        count = 0
+        total_size = required.value
+        while offset + 8 <= total_size:
+            relationship = int.from_bytes(buffer.raw[offset:offset + 4], "little")
+            record_size = int.from_bytes(buffer.raw[offset + 4:offset + 8], "little")
+            if record_size < 8 or offset + record_size > total_size:
+                return None
+            if relationship == 0:  # RelationProcessorCore
+                count += 1
+            offset += record_size
+        return count or None
+
     def _collect_cpu(self) -> CpuInfo:
-        records = self._wmi("SELECT Name, Manufacturer, NumberOfLogicalProcessors, NumberOfCores, MaxClockSpeed FROM Win32_Processor")
+        """Read processor identity from the Windows system registry first.
+
+        The registry values are populated by Windows itself and do not depend
+        on the WMI provider being healthy. WMI is retained as a fallback for
+        systems where the native registry identity is incomplete.
+        """
+        processor_key = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"
+        brand = self._registry_value(
+            winreg.HKEY_LOCAL_MACHINE, processor_key, "ProcessorNameString"
+        ) or platform.processor()
+        vendor_raw = self._registry_value(
+            winreg.HKEY_LOCAL_MACHINE, processor_key, "VendorIdentifier"
+        ) or ""
+        logical_count = os.cpu_count() or 1
+
+        if brand:
+            return CpuInfo(
+                vendor=self._map_cpu_vendor(str(vendor_raw)),
+                brand=str(brand).strip(),
+                logical_count=logical_count,
+                # Physical cores come from GetLogicalProcessorInformationEx;
+                # do not infer them from the logical processor count.
+                physical_count=self._physical_core_count(),
+                max_frequency_mhz=None,
+                availability=Availability.AVAILABLE,
+            )
+
+        # Optional OS management fallback for incomplete registry data.
+        records = self._wmi(
+            "SELECT Name, Manufacturer, NumberOfLogicalProcessors, NumberOfCores, MaxClockSpeed "
+            "FROM Win32_Processor"
+        )
         if records:
             rec = records[0]
             brand = rec.get("Name") or "unknown"
-            vendor_raw = (rec.get("Manufacturer") or "").lower()
-            vendor = self._map_cpu_vendor(vendor_raw)
+            vendor = self._map_cpu_vendor((rec.get("Manufacturer") or "").lower())
             logical = rec.get("NumberOfLogicalProcessors")
             physical = rec.get("NumberOfCores")
-            max_mhz = rec.get("MaxClockSpeed")
+            max_frequency = rec.get("MaxClockSpeed")
             return CpuInfo(
                 vendor=vendor,
                 brand=brand,
-                logical_count=int(logical) if isinstance(logical, (int, float)) else 1,
+                logical_count=int(logical) if isinstance(logical, (int, float)) else logical_count,
                 physical_count=int(physical) if isinstance(physical, (int, float)) else None,
-                max_frequency_mhz=float(max_mhz) if isinstance(max_mhz, (int, float)) else None,
+                max_frequency_mhz=float(max_frequency) if isinstance(max_frequency, (int, float)) else None,
                 availability=Availability.AVAILABLE,
             )
-        return CpuInfo(vendor=CpuVendor.UNKNOWN, brand=platform.processor() or "unknown",
-                       logical_count=1, availability=Availability.UNAVAILABLE)
+        return CpuInfo(
+            vendor=self._map_cpu_vendor(str(vendor_raw)),
+            brand=str(brand or "unknown"),
+            logical_count=logical_count,
+            availability=Availability.UNAVAILABLE,
+        )
 
     @staticmethod
     def _map_cpu_vendor(raw: str) -> CpuVendor:
@@ -318,12 +584,53 @@ class WindowsHardwareAdapter(HardwareAdapter):
         return MemoryInfo(total_bytes=0, availability=Availability.UNAVAILABLE)
 
     def _collect_gpus(self):
-        records = self._wmi("SELECT Name, AdapterRAM, VideoProcessor, DriverVersion FROM Win32_VideoController")
+        """Enumerate display adapters with the native Windows display API first."""
         devices = []
+        index = 0
+        while True:
+            display = _DISPLAY_DEVICEW()
+            display.cb = ctypes.sizeof(_DISPLAY_DEVICEW)
+            try:
+                found = user32.EnumDisplayDevicesW(
+                    None, index, ctypes.byref(display), 0
+                )
+            except (AttributeError, OSError):
+                break
+            if not found:
+                break
+            model = str(display.DeviceString).strip()
+            if model:
+                device_id = str(display.DeviceID).upper()
+                vendor_raw = (
+                    "nvidia" if "VEN_10DE" in device_id
+                    else "amd" if "VEN_1002" in device_id or "VEN_1022" in device_id
+                    else "intel" if "VEN_8086" in device_id
+                    else "qualcomm" if "VEN_5143" in device_id
+                    else model.lower()
+                )
+                devices.append(GpuDevice(
+                    vendor=self._map_gpu_vendor(vendor_raw),
+                    model=model,
+                    # EnumDisplayDevices identifies adapters but does not
+                    # provide reliable dedicated/shared VRAM or driver data.
+                    vram_bytes=None,
+                    driver_version=None,
+                    availability=Availability.AVAILABLE,
+                ))
+            index += 1
+
+        if devices:
+            return tuple(devices)
+
+        # Optional OS management fallback supplies fields the display API
+        # does not expose, when the provider is available.
+        records = self._wmi(
+            "SELECT Name, AdapterRAM, VideoProcessor, DriverVersion "
+            "FROM Win32_VideoController"
+        )
         for rec in records:
             model = rec.get("Name") or "unknown"
             vendor_raw = (rec.get("VideoProcessor") or "").lower()
-            vendor = self._map_gpu_vendor(vendor_raw)
             vram = rec.get("AdapterRAM")
             # Win32_VideoController.AdapterRAM is a 32-bit field; maxed values
             # cannot describe modern GPUs with more than 4 GiB of dedicated VRAM.
@@ -331,7 +638,7 @@ class WindowsHardwareAdapter(HardwareAdapter):
                           and 0 < int(vram) < 0xFFFFFFFF else None)
             driver = rec.get("DriverVersion")
             devices.append(GpuDevice(
-                vendor=vendor,
+                vendor=self._map_gpu_vendor(vendor_raw),
                 model=model,
                 vram_bytes=vram_bytes,
                 driver_version=driver if isinstance(driver, str) else None,

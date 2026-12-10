@@ -37,6 +37,42 @@ The hardware API is available from both `nativerelay.hardware` and the package
 root. It does not transmit collected information. A metric that the native
 adapter cannot obtain is represented as unavailable rather than fabricated.
 
+The hardware API is available from both `nativerelay.hardware` and the package
+root. It does not transmit collected information. A metric that the native
+adapter cannot obtain is represented as unavailable rather than fabricated.
+
+### Native-first hardware sources
+
+Platform adapters prefer interfaces supplied by the operating system itself.
+On Windows, CPU identity comes from the system processor registry and physical
+core topology from `GetLogicalProcessorInformationEx`; GPU/display adapter
+identity comes from `EnumDisplayDevicesW`; memory and battery data come from
+`GlobalMemoryStatusEx` and `GetSystemPowerStatus`; display modes come from
+the Win32 display APIs; network counters come from IP Helper; and disk rates
+come from PDH. These paths use Windows APIs through Python's standard-library
+`ctypes`, not third-party Python packages.
+
+WMI is an optional fallback/enrichment source where Windows does not expose a
+simple, consistently available user-mode API for the requested inventory.
+The current adapter still uses it for physical storage inventory and thermal
+zones, and as a fallback for disk counters and incomplete CPU/GPU identity.
+A WMI class/provider may be absent or disabled on a particular installation;
+failure must leave the corresponding field unavailable, not fail the entire
+hardware profile. The collector must not assume that a specific WMI provider
+exists merely because the OS is Windows.
+
+On Linux, CPU, memory, power, thermal, storage, disk and network counters are
+read from `/proc` and `/sys`. GPU PCI identity and display connector/mode
+discovery use kernel sysfs first. The optional `pci.ids` database can provide
+friendly GPU model names; `lspci` and `xrandr` are fallback/enrichment
+utilities, not requirements for basic collection. Missing enrichment must
+not prevent collection of native identifiers.
+
+Native-first does not mean inventing unsupported values or bypassing OS
+permissions. If the OS does not expose a value through a supported interface,
+NativeRelay reports it as unavailable. It also does not imply a kernel driver
+or administrator privileges unless a specific facility requires them.
+
 
 ## Disk throughput collection
 
@@ -53,19 +89,40 @@ baseline and returns `null`; later samples calculate counter deltas divided
 by elapsed monotonic time. Counter resets or invalid intervals return
 `null` and establish a new baseline.
 
-On Windows, NativeRelay first reads the formatted
-`Win32_PerfFormattedData_PerfDisk_PhysicalDisk` WMI provider and sums
-per-device read/write byte rates, excluding its aggregate `_Total` row.
-If that provider is unavailable, it falls back to the
-`FileSystem Disk Activity(_Total)` performance counters. Windows supplies
-these fallback rates as formatted `CookedValue` samples; NativeRelay does
-not calculate a second delta from their cumulative raw values. The fallback
-represents host-wide filesystem read/write activity, not physical-device
-traffic, so its scope is intentionally documented as different. If neither
-source returns valid samples, both disk rates are `null`.
+On Windows, NativeRelay uses the built-in Performance Data Helper (PDH)
+API through `ctypes` to maintain a persistent query for the
+`FileSystem Disk Activity(_Total)` read/write byte-rate counters. PDH is a
+Windows system API; no PowerShell process, WMI provider, Python package, or
+administrator shell is required for this path. The first collection primes
+the rate counters; later collections return PDH-formatted bytes per second.
+If these counters cannot be opened or return invalid data, NativeRelay falls
+back to the optional `Win32_PerfFormattedData_PerfDisk_PhysicalDisk` WMI
+provider and sums per-device rates, excluding its aggregate `_Total` row.
+The PDH counters represent host-wide filesystem activity, not strictly
+physical-device traffic. The WMI fallback represents physical-device
+throughput. Their scope difference is intentional and must not be hidden.
+If neither source returns valid samples, both disk rates are `null`.
 
 These are host-level disk counters, not per-process or per-volume attribution.
 They may include operating-system, background, paging, and other process I/O.
 Rates can be zero during an idle interval. A `null` value means the source
 did not provide a valid measurement; it does not mean zero activity. Disk
 rates are independent of the static storage inventory in the hardware profile.
+
+## Network throughput collection
+
+Resource snapshots expose aggregate `network_recv_bytes_per_sec` and
+`network_sent_bytes_per_sec` in bytes per second. Linux reads cumulative
+interface byte counters from `/proc/net/dev`; Windows reads cumulative
+interface octet counters through the built-in IP Helper `GetIfTable2` API.
+Neither path requires a Python package, WMI, PowerShell, or an administrator
+shell. The first valid sample establishes a baseline. Later samples calculate
+counter deltas over monotonic elapsed time. Counter resets, unavailable
+interfaces, and invalid intervals produce `null` and reset the baseline.
+
+Loopback is excluded. Windows also excludes down interfaces and tunnel
+interfaces. Other virtual or bridged interfaces may expose the same traffic
+at more than one network layer; the aggregate is therefore a host interface
+counter total, not a guaranteed wire-level unique-byte count. The counters
+include all protocols and processes and do not provide per-process attribution.
+A valid idle interval may report zero; `null` means no valid measurement.

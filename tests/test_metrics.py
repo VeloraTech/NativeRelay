@@ -1,8 +1,8 @@
 import unittest
 
 from nativerelay.metrics import (
-    CpuUsageSampler, DiskIoSampler, parse_linux_diskstats,
-    sum_windows_physical_disk_rates, parse_windows_filesystem_disk_rates,
+    CpuUsageSampler, DiskIoSampler, NetworkIoSampler, parse_linux_diskstats,
+    parse_linux_network_dev, sum_windows_physical_disk_rates,
 )
 
 
@@ -91,27 +91,43 @@ class LinuxDiskstatsParserTests(unittest.TestCase):
         self.assertEqual(parse_linux_diskstats("not a diskstats row"), (None, None))
 
 
-class WindowsFilesystemDiskRateTests(unittest.TestCase):
-    def test_reads_cooked_values_as_rates_and_ignores_invalid_samples(self):
-        records = [
-            {"Path": r"\\host\filesystem disk activity(_total)\filesystem bytes read",
-             "CookedValue": 0, "Status": 0},
-            {"Path": r"\\host\filesystem disk activity(_total)\filesystem bytes written",
-             "CookedValue": 149203.1119, "Status": 0},
-            {"Path": r"\\host\filesystem disk activity(_total)\filesystem bytes written",
-             "CookedValue": 999999, "Status": 1},
-        ]
-        self.assertEqual(parse_windows_filesystem_disk_rates(records), (0.0, 149203.11))
 
-    def test_missing_or_invalid_counter_remains_unavailable(self):
-        records = [
-            {"Path": r"\\host\filesystem disk activity(_total)\filesystem bytes read",
-             "CookedValue": "invalid", "Status": 0},
-            {"Path": r"\\host\filesystem disk activity(_total)\filesystem bytes written",
-             "CookedValue": 10, "Status": 2},
-        ]
-        self.assertEqual(parse_windows_filesystem_disk_rates(records), (None, None))
+class NetworkIoSamplerTests(unittest.TestCase):
+    def test_first_sample_establishes_baseline(self):
+        sampler = NetworkIoSampler()
+        self.assertEqual(sampler.sample(1000, 2000, now=1.0), (None, None))
 
+    def test_calculates_received_and_sent_bytes_per_second(self):
+        sampler = NetworkIoSampler()
+        sampler.sample(1000, 2000, now=1.0)
+        self.assertEqual(sampler.sample(5000, 8000, now=3.0), (2000.0, 3000.0))
+
+    def test_counter_reset_reestablishes_baseline(self):
+        sampler = NetworkIoSampler()
+        sampler.sample(1000, 2000, now=1.0)
+        self.assertEqual(sampler.sample(10, 20, now=2.0), (None, None))
+        self.assertEqual(sampler.sample(110, 220, now=3.0), (100.0, 200.0))
+
+    def test_unavailable_source_resets_baseline(self):
+        sampler = NetworkIoSampler()
+        sampler.sample(100, 100, now=1.0)
+        self.assertEqual(sampler.sample(None, None, now=2.0), (None, None))
+        self.assertEqual(sampler.sample(300, 400, now=3.0), (None, None))
+
+
+class LinuxNetworkDevParserTests(unittest.TestCase):
+    def test_aggregates_non_loopback_receive_and_transmit_bytes(self):
+        sample = """Inter-| Receive | Transmit
+ face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed
+    lo: 999 10 0 0 0 0 0 0 888 10 0 0 0 0 0 0
+  eth0: 1000 20 0 0 0 0 0 0 2000 30 0 0 0 0 0 0
+  wlan0: 3000 40 0 0 0 0 0 0 4000 50 0 0 0 0 0 0
+"""
+        self.assertEqual(parse_linux_network_dev(sample), (4000, 6000))
+
+    def test_malformed_or_loopback_only_data_is_unavailable(self):
+        self.assertEqual(parse_linux_network_dev("lo: 1 2 3"), (None, None))
+        self.assertEqual(parse_linux_network_dev("not a counter row"), (None, None))
 
 if __name__ == "__main__":
     unittest.main()
