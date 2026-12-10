@@ -94,20 +94,20 @@ class LinuxDiskstatsParserTests(unittest.TestCase):
 class WindowsFilesystemDiskRateTests(unittest.TestCase):
     def test_reads_cooked_values_as_rates_and_ignores_invalid_samples(self):
         records = [
-            {"Path": r"\\host\\filesystem disk activity(_total)\\filesystem bytes read",
+            {"Path": r"\\host\filesystem disk activity(_total)\filesystem bytes read",
              "CookedValue": 0, "Status": 0},
-            {"Path": r"\\host\\filesystem disk activity(_total)\\filesystem bytes written",
+            {"Path": r"\\host\filesystem disk activity(_total)\filesystem bytes written",
              "CookedValue": 149203.1119, "Status": 0},
-            {"Path": r"\\host\\filesystem disk activity(_total)\\filesystem bytes written",
+            {"Path": r"\\host\filesystem disk activity(_total)\filesystem bytes written",
              "CookedValue": 999999, "Status": 1},
         ]
         self.assertEqual(parse_windows_filesystem_disk_rates(records), (0.0, 149203.11))
 
     def test_missing_or_invalid_counter_remains_unavailable(self):
         records = [
-            {"Path": r"\\host\\filesystem disk activity(_total)\\filesystem bytes read",
+            {"Path": r"\\host\filesystem disk activity(_total)\filesystem bytes read",
              "CookedValue": "invalid", "Status": 0},
-            {"Path": r"\\host\\filesystem disk activity(_total)\\filesystem bytes written",
+            {"Path": r"\\host\filesystem disk activity(_total)\filesystem bytes written",
              "CookedValue": 10, "Status": 2},
         ]
         self.assertEqual(parse_windows_filesystem_disk_rates(records), (None, None))
