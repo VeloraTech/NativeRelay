@@ -102,6 +102,31 @@ measurement was available (including the first Linux sample, provider
 failure, or an invalid/reset counter interval). The fields remain present
 in JSON so existing consumers retain the same schema.
 
+### Network throughput
+
+`network_recv_bytes_per_sec` and `network_sent_bytes_per_sec` are calculated
+from native cumulative interface byte counters. Linux uses `/proc/net/dev`;
+Windows uses IP Helper `GetIfTable2` through `ctypes`. These paths do not
+require WMI, PowerShell, or third-party Python packages. The first sample is
+a baseline and returns `null`; subsequent samples calculate bytes per second
+using monotonic elapsed time. Loopback is excluded; Windows additionally
+excludes down and tunnel interfaces. Virtual/bridged interfaces can expose
+overlapping counters, so aggregate values may count traffic at multiple
+layers. These are interface totals, not per-process traffic.
+
+Run parser and sampler unit tests with:
+
+```powershell
+python -m unittest discover -s tests -p test_metrics.py -v
+```
+
+On Windows 10/11, run `python -m nativerelay.cli hardware --watch --json`
+for several snapshots. The first snapshot may report `null` for network
+rates because it establishes the baseline. Generate ordinary network
+activity between later snapshots and check that the rates change; an idle
+interface may correctly report zero. On Linux, the same command uses
+`/proc/net/dev`; loopback traffic is intentionally excluded.
+
 Run the deterministic cross-platform sampler and parser tests with:
 
 ```powershell
