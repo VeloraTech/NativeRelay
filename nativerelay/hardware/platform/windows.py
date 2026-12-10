@@ -466,6 +466,40 @@ class WindowsHardwareAdapter(HardwareAdapter):
         return OsInfo(name=name, version=version, architecture=architecture,
                       availability=Availability.AVAILABLE)
 
+    def _physical_core_count(self) -> int | None:
+        """Count processor-core topology through the native Windows API."""
+        try:
+            query = kernel32.GetLogicalProcessorInformationEx
+            query.argtypes = [
+                wintypes.DWORD, ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD)
+            ]
+            query.restype = wintypes.BOOL
+            required = wintypes.DWORD(0)
+            query(0, None, ctypes.byref(required))  # RelationProcessorCore
+            if ctypes.get_last_error() != 122 or required.value < 8:
+                return None
+            buffer = ctypes.create_string_buffer(required.value)
+            if not query(0, buffer, ctypes.byref(required)):
+                return None
+        except (AttributeError, OSError):
+            return None
+
+        # Every SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX record begins with
+        # Relationship (DWORD) and Size (DWORD). Counting core records avoids
+        # depending on processor-group mask layout or logical CPU count.
+        offset = 0
+        count = 0
+        total_size = required.value
+        while offset + 8 <= total_size:
+            relationship = int.from_bytes(buffer.raw[offset:offset + 4], "little")
+            record_size = int.from_bytes(buffer.raw[offset + 4:offset + 8], "little")
+            if record_size < 8 or offset + record_size > total_size:
+                return None
+            if relationship == 0:  # RelationProcessorCore
+                count += 1
+            offset += record_size
+        return count or None
+
     def _collect_cpu(self) -> CpuInfo:
         """Read processor identity from the Windows system registry first.
 
@@ -487,10 +521,9 @@ class WindowsHardwareAdapter(HardwareAdapter):
                 vendor=self._map_cpu_vendor(str(vendor_raw)),
                 brand=str(brand).strip(),
                 logical_count=logical_count,
-                # The registry's ~MHz value is not a guaranteed maximum clock.
-                # Physical topology and maximum frequency remain unknown rather
-                # than being guessed from the logical processor count.
-                physical_count=None,
+                # Physical cores come from GetLogicalProcessorInformationEx;
+                # do not infer them from the logical processor count.
+                physical_count=self._physical_core_count(),
                 max_frequency_mhz=None,
                 availability=Availability.AVAILABLE,
             )
