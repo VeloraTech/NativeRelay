@@ -72,7 +72,9 @@ class WindowsDiskRateAggregationTests(unittest.TestCase):
             sum_windows_physical_disk_rates([{"Name": "_Total", "DiskReadBytesPersec": 10}]),
             (None, None),
         )
-\n\nclass LinuxDiskstatsParserTests(unittest.TestCase):
+
+
+class LinuxDiskstatsParserTests(unittest.TestCase):
     def test_aggregates_whole_devices_and_excludes_partitions_and_virtual_layers(self):
         sample = (
             "   8       0 sda 10 0 100 0 20 0 200 0 0 0 0\n"
