@@ -1,6 +1,6 @@
 import unittest
 
-from nativerelay.metrics import CpuUsageSampler, DiskIoSampler, parse_linux_diskstats
+from nativerelay.metrics import (\n    CpuUsageSampler, DiskIoSampler, parse_linux_diskstats,\n    sum_windows_physical_disk_rates,\n)
 
 
 class CpuUsageSamplerTests(unittest.TestCase):
@@ -48,7 +48,21 @@ class DiskIoSamplerTests(unittest.TestCase):
         self.assertEqual(sampler.sample(200, 200, now=1.0), (None, None))
 
 
-class LinuxDiskstatsParserTests(unittest.TestCase):
+class WindowsDiskRateAggregationTests(unittest.TestCase):
+    def test_windows_disk_rates_sum_devices_but_not_total_instance(self):
+        records = [
+            {"Name": "0 C:", "DiskReadBytesPersec": "100", "DiskWriteBytesPersec": "200"},
+            {"Name": "1 D:", "DiskReadBytesPersec": 300, "DiskWriteBytesPersec": 400},
+            {"Name": "_Total", "DiskReadBytesPersec": 9999, "DiskWriteBytesPersec": 9999},
+        ]
+        self.assertEqual(sum_windows_physical_disk_rates(records), (400, 600))
+
+    def test_windows_disk_rates_are_unavailable_without_valid_devices(self):
+        self.assertEqual(
+            sum_windows_physical_disk_rates([{"Name": "_Total", "DiskReadBytesPersec": 10}]),
+            (None, None),
+        )
+\n\nclass LinuxDiskstatsParserTests(unittest.TestCase):
     def test_aggregates_whole_devices_and_excludes_partitions_and_virtual_layers(self):
         sample = (
             "   8       0 sda 10 0 100 0 20 0 200 0 0 0 0\n"
