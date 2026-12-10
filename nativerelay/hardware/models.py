@@ -1,4 +1,4 @@
-"""Data models for the NativeRelay hardware contract (glb-viewer.hardware-profile v1.0.0).
+"""Data models for the NativeRelay hardware API.
 
 All models are frozen dataclasses with deterministic JSON serialization.
 Platform-neutral: no platform-specific imports appear in this module.
@@ -72,7 +72,7 @@ class PowerSource(str, Enum):
 class CollectionMetadata:
     """Metadata about how and when the hardware profile was collected."""
 
-    contract_id: str = "glb-viewer.hardware-profile"
+    contract_id: str = "nativerelay.hardware-profile"
     contract_version: str = "1.0.0"
     provider: str = "NativeRelay"
     collected_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
@@ -329,7 +329,7 @@ class DisplayInfo:
 
 @dataclass(frozen=True)
 class HardwareProfile:
-    """Complete static hardware profile (glb-viewer.hardware-profile v1.0.0).
+    """Complete static hardware profile (nativerelay.hardware-profile v1.0.0).
 
     Collected once; not continuously polled. All fields use null for unavailable
     and empty arrays for none. Never zero for unknown.
@@ -440,7 +440,7 @@ class ProviderInfo:
     """Provider identification and contract support."""
 
     name: str = "NativeRelay"
-    contract_id: str = "glb-viewer.hardware-profile"
+    contract_id: str = "nativerelay.hardware-profile"
     contract_version: str = "1.0.0"
     supported_platforms: tuple[str, ...] = field(default_factory=lambda: ("windows", "linux", "darwin"))
     operations: tuple[str, ...] = field(default_factory=lambda: ("get_hardware_profile", "get_resource_snapshot", "get_provider_info"))

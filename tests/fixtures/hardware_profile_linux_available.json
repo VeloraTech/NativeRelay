@@ -1,6 +1,6 @@
 {
   "metadata": {
-    "contract_id": "glb-viewer.hardware-profile",
+    "contract_id": "nativerelay.hardware-profile",
     "contract_version": "1.0.0",
     "provider": "NativeRelay",
     "collected_at": "2026-01-15T12:00:00+00:00",

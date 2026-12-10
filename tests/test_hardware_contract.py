@@ -1,4 +1,4 @@
-"""Tests for the NativeRelay hardware contract (glb-viewer.hardware-profile v1.0.0)."""
+"""Tests for the NativeRelay hardware API."""
 from __future__ import annotations
 
 import json
@@ -33,7 +33,7 @@ from nativerelay.hardware.contract import HardwareAdapter
 class ModelValidationTests(unittest.TestCase):
     def test_collection_metadata_defaults(self):
         m = CollectionMetadata()
-        self.assertEqual(m.contract_id, "glb-viewer.hardware-profile")
+        self.assertEqual(m.contract_id, "nativerelay.hardware-profile")
         self.assertEqual(m.contract_version, "1.0.0")
         self.assertEqual(m.provider, "NativeRelay")
         self.assertEqual(m.schema_version, 1)
@@ -148,7 +148,7 @@ class SerializationTests(unittest.TestCase):
         info = ProviderInfo()
         data = json.loads(info.to_json())
         self.assertEqual(data["name"], "NativeRelay")
-        self.assertEqual(data["contract_id"], "glb-viewer.hardware-profile")
+        self.assertEqual(data["contract_id"], "nativerelay.hardware-profile")
         self.assertEqual(data["contract_version"], "1.0.0")
         self.assertTrue(data["local_only"])
         self.assertFalse(data["requires_admin"])
@@ -181,7 +181,7 @@ class ContractOperationTests(unittest.TestCase):
         contract = HardwareContract()
         info = contract.get_provider_info()
         self.assertEqual(info.name, "NativeRelay")
-        self.assertEqual(info.contract_id, "glb-viewer.hardware-profile")
+        self.assertEqual(info.contract_id, "nativerelay.hardware-profile")
         self.assertEqual(info.contract_version, "1.0.0")
         self.assertTrue(info.local_only)
         self.assertFalse(info.requires_admin)
@@ -238,7 +238,7 @@ class FixtureTests(unittest.TestCase):
 
     def test_windows_fixture_valid(self):
         data = self._load("hardware_profile_windows_available.json")
-        self.assertEqual(data["metadata"]["contract_id"], "glb-viewer.hardware-profile")
+        self.assertEqual(data["metadata"]["contract_id"], "nativerelay.hardware-profile")
         self.assertEqual(data["metadata"]["contract_version"], "1.0.0")
         self.assertEqual(data["os"]["availability"], "available")
         self.assertEqual(data["cpu"]["vendor"], "intel")

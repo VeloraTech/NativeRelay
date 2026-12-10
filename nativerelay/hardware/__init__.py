@@ -1,4 +1,4 @@
-"""NativeRelay hardware contract for GLB Viewer consumption.
+"""NativeRelay hardware API.
 
 Provides a versioned, transport-independent, local-only hardware profile and
 dynamic resource snapshot API. Platform-specific collection lives behind a
