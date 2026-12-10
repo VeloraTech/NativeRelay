@@ -1,6 +1,6 @@
 import unittest
 
-from nativerelay.metrics import CpuUsageSampler
+from nativerelay.metrics import CpuUsageSampler, DiskIoSampler, parse_linux_diskstats
 
 
 class CpuUsageSamplerTests(unittest.TestCase):
@@ -24,6 +24,45 @@ class CpuUsageSamplerTests(unittest.TestCase):
         self.assertIsNone(sampler.sample(90, 30))
         self.assertEqual(sampler.sample(100, 40), 0.0)
         self.assertIsNone(sampler.sample(120, 20))
+
+
+class DiskIoSamplerTests(unittest.TestCase):
+    def test_first_sample_is_baseline(self):
+        sampler = DiskIoSampler()
+        self.assertEqual(sampler.sample(1000, 2000, now=1.0), (None, None))
+
+    def test_calculates_bytes_per_second(self):
+        sampler = DiskIoSampler()
+        sampler.sample(1000, 2000, now=1.0)
+        self.assertEqual(sampler.sample(3000, 5000, now=3.0), (1000.0, 1500.0))
+
+    def test_counter_reset_reestablishes_baseline(self):
+        sampler = DiskIoSampler()
+        sampler.sample(1000, 2000, now=1.0)
+        self.assertEqual(sampler.sample(10, 20, now=2.0), (None, None))
+        self.assertEqual(sampler.sample(110, 220, now=3.0), (100.0, 200.0))
+
+    def test_invalid_interval_is_unavailable(self):
+        sampler = DiskIoSampler()
+        sampler.sample(100, 100, now=1.0)
+        self.assertEqual(sampler.sample(200, 200, now=1.0), (None, None))
+
+
+class LinuxDiskstatsParserTests(unittest.TestCase):
+    def test_aggregates_whole_devices_and_excludes_partitions_and_virtual_layers(self):
+        sample = (
+            "   8       0 sda 10 0 100 0 20 0 200 0 0 0 0\n"
+            "   8       1 sda1 5 0 50 0 10 0 100 0 0 0 0\n"
+            " 259       0 nvme0n1 2 0 300 0 4 0 400 0 0 0 0\n"
+            " 253       0 dm-0 1 0 999 0 1 0 999 0 0 0 0\n"
+        )
+        self.assertEqual(
+            parse_linux_diskstats(sample, partitions={"sda1"}),
+            (400 * 512, 600 * 512),
+        )
+
+    def test_malformed_rows_are_ignored(self):
+        self.assertEqual(parse_linux_diskstats("not a diskstats row"), (0, 0))
 
 
 if __name__ == "__main__":
