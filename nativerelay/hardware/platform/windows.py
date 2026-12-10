@@ -6,8 +6,10 @@ No third-party dependencies. Admin is not required for ordinary fields.
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 import platform
+import subprocess
 import winreg
 from ...metrics import (
     CpuUsageSampler, NetworkIoSampler, sum_windows_physical_disk_rates,
@@ -96,6 +98,7 @@ class _WindowsDiskCounter:
         self._query = wintypes.HANDLE()
         self._counters = []
         self.available = False
+        self._primed = False
         try:
             status = pdh.PdhOpenQueryW(None, 0, ctypes.byref(self._query))
             if status != 0:
@@ -109,11 +112,6 @@ class _WindowsDiskCounter:
                     self.close()
                     return
                 self._counters.append(counter)
-            # First collection establishes PDH's rate-counter baseline.
-            status = pdh.PdhCollectQueryData(self._query)
-            if status != 0:
-                self.close()
-                return
             self.available = True
         except (AttributeError, OSError):
             self.close()
@@ -123,6 +121,10 @@ class _WindowsDiskCounter:
             return None, None
         if pdh.PdhCollectQueryData(self._query) != 0:
             self.close()
+            return None, None
+        if not self._primed:
+            # First collection is only a baseline; a rate needs two samples.
+            self._primed = True
             return None, None
 
         rates = []
