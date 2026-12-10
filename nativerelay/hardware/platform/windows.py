@@ -11,7 +11,10 @@ import os
 import platform
 import subprocess
 import winreg
-from ...metrics import (\n    CpuUsageSampler, parse_windows_filesystem_disk_rates,\n    sum_windows_physical_disk_rates,\n)
+from ...metrics import (
+    CpuUsageSampler, parse_windows_filesystem_disk_rates,
+    sum_windows_physical_disk_rates,
+)
 from ctypes import wintypes
 
 from ..models import (
@@ -163,8 +166,8 @@ class WindowsHardwareAdapter(HardwareAdapter):
         """Return Windows FileSystem Disk Activity rates in bytes per second."""
         ps = (
             "$paths = @("
-            "'\\\\FileSystem Disk Activity(_Total)\\FileSystem Bytes Read',"
-            "'\\\\FileSystem Disk Activity(_Total)\\FileSystem Bytes Written'"
+            r"'\FileSystem Disk Activity(_Total)\FileSystem Bytes Read',"
+            r"'\FileSystem Disk Activity(_Total)\FileSystem Bytes Written'"
             ");"
             "Get-Counter -Counter $paths -SampleInterval 1 -MaxSamples 2 | "
             "Select-Object -Last 1 | ForEach-Object { $_.CounterSamples | "
