@@ -11,7 +11,7 @@ import os
 import platform
 import subprocess
 import winreg
-from ...metrics import CpuUsageSampler
+from ...metrics import CpuUsageSampler, sum_windows_physical_disk_rates
 from ctypes import wintypes
 
 from ..models import (
@@ -149,24 +149,7 @@ class WindowsHardwareAdapter(HardwareAdapter):
             "SELECT Name, DiskReadBytesPersec, DiskWriteBytesPersec "
             "FROM Win32_PerfFormattedData_PerfDisk_PhysicalDisk"
         )
-        read_total = 0
-        write_total = 0
-        found = False
-        for record in records:
-            # _Total already aggregates the devices; do not add it to them.
-            if str(record.get("Name", "")).strip().lower() == "_total":
-                continue
-            try:
-                read_value = int(record.get("DiskReadBytesPersec"))
-                write_value = int(record.get("DiskWriteBytesPersec"))
-            except (TypeError, ValueError):
-                continue
-            if read_value < 0 or write_value < 0:
-                continue
-            read_total += read_value
-            write_total += write_value
-            found = True
-        return (read_total, write_total) if found else (None, None)
+        return sum_windows_physical_disk_rates(records)
 
     # -- internal helpers --
 
