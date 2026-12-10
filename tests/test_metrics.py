@@ -140,13 +140,12 @@ class NetworkIoSamplerTests(unittest.TestCase):
 
 class LinuxNetworkDevParserTests(unittest.TestCase):
     def test_aggregates_non_loopback_receive_and_transmit_bytes(self):
-        sample = (
-            "Inter-| Receive | Transmit\\n"
-            " face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\\n"
-            "    lo: 999 10 0 0 0 0 0 0 888 10 0 0 0 0 0 0\\n"
-            "  eth0: 1000 20 0 0 0 0 0 0 2000 30 0 0 0 0 0 0\\n"
-            "  wlan0: 3000 40 0 0 0 0 0 0 4000 50 0 0 0 0 0 0\\n"
-        )
+        sample = """Inter-| Receive | Transmit
+ face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed
+    lo: 999 10 0 0 0 0 0 0 888 10 0 0 0 0 0 0
+  eth0: 1000 20 0 0 0 0 0 0 2000 30 0 0 0 0 0 0
+  wlan0: 3000 40 0 0 0 0 0 0 4000 50 0 0 0 0 0 0
+"""
         self.assertEqual(parse_linux_network_dev(sample), (4000, 6000))
 
     def test_malformed_or_loopback_only_data_is_unavailable(self):
