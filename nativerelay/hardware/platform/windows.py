@@ -271,6 +271,8 @@ class WindowsHardwareAdapter(HardwareAdapter):
         self._cpu_sampler = CpuUsageSampler()
         self._network_sampler = NetworkIoSampler()
         self._disk_counter = _WindowsDiskCounter()
+        self._thermal_cache = None
+        self._thermal_cache_at = 0.0
 
     def get_hardware_profile(self) -> HardwareProfile:
         os_info = self._collect_os()
@@ -302,7 +304,7 @@ class WindowsHardwareAdapter(HardwareAdapter):
         cpu_usage = self._collect_cpu_usage()
         disk_read, disk_write = self._collect_disk_io()
         network_recv, network_sent = self._collect_network_io()
-        thermal = self._collect_thermal()
+        thermal = self._collect_thermal_cached()
         temperature = max(
             (zone.temperature_celsius for zone in thermal
              if zone.temperature_celsius is not None
@@ -697,6 +699,18 @@ class WindowsHardwareAdapter(HardwareAdapter):
                 availability=Availability.AVAILABLE,
             )
         return PowerInfo(source=PowerSource.UNKNOWN, availability=Availability.UNAVAILABLE)
+
+    def _collect_thermal_cached(self, refresh_seconds: float = 5.0):
+        """Cache the relatively expensive WMI sensor query during watch mode."""
+        from time import monotonic
+
+        now = monotonic()
+        if (self._thermal_cache is not None
+                and now - self._thermal_cache_at < refresh_seconds):
+            return self._thermal_cache
+        self._thermal_cache = self._collect_thermal()
+        self._thermal_cache_at = now
+        return self._thermal_cache
 
     def _collect_thermal(self):
         # This ACPI class lives in root\\WMI, not the default root\\cimv2 namespace.
