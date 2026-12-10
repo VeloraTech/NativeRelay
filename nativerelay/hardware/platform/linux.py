@@ -11,7 +11,7 @@ import os
 import platform
 import subprocess
 from ctypes import util
-from ...metrics import CpuUsageSampler
+from ...metrics import CpuUsageSampler, DiskIoSampler, parse_linux_diskstats
 
 from ..models import (
     Availability,
@@ -60,6 +60,7 @@ class LinuxHardwareAdapter(HardwareAdapter):
 
     def __init__(self):
         self._cpu_sampler = CpuUsageSampler()
+        self._disk_sampler = DiskIoSampler()
 
     def get_hardware_profile(self) -> HardwareProfile:
         os_info = self._collect_os()
@@ -89,6 +90,7 @@ class LinuxHardwareAdapter(HardwareAdapter):
         memory = self._collect_memory()
         power = self._collect_power()
         cpu_usage = self._collect_cpu_usage()
+        disk_read, disk_write = self._collect_disk_io()
         memory_used = (memory.total_bytes - memory.available_bytes
                        if memory.available_bytes is not None and memory.total_bytes >= memory.available_bytes
                        else None)
@@ -98,7 +100,7 @@ class LinuxHardwareAdapter(HardwareAdapter):
             Availability.AVAILABLE
             if any(value is not None for value in (
                 cpu_usage, memory_used, memory.usage_percent,
-                battery_charge, battery_charging,
+                battery_charge, battery_charging, disk_read, disk_write,
             ))
             else Availability.UNAVAILABLE
         )
@@ -106,8 +108,8 @@ class LinuxHardwareAdapter(HardwareAdapter):
             cpu_usage_percent=cpu_usage,
             memory_usage_bytes=memory_used,
             memory_usage_percent=memory.usage_percent,
-            disk_read_bytes_per_sec=None,
-            disk_write_bytes_per_sec=None,
+            disk_read_bytes_per_sec=disk_read,
+            disk_write_bytes_per_sec=disk_write,
             network_sent_bytes_per_sec=None,
             network_recv_bytes_per_sec=None,
             battery_charge_percent=battery_charge,
@@ -133,6 +135,22 @@ class LinuxHardwareAdapter(HardwareAdapter):
         total = sum(counters[:8])
         idle = counters[3] + (counters[4] if len(counters) > 4 else 0)
         return self._cpu_sampler.sample(total, idle)
+
+    def _collect_disk_io(self):
+        """Return aggregate whole-device disk throughput in bytes/second."""
+        content = self._read_file("/proc/diskstats")
+        if content is None:
+            return None, None
+        partitions = set()
+        try:
+            for name in os.listdir("/sys/class/block"):
+                marker = os.path.join("/sys/class/block", name, "partition")
+                if self._read_first_line(marker) is not None:
+                    partitions.add(name)
+        except OSError:
+            pass
+        read_bytes, write_bytes = parse_linux_diskstats(content, partitions)
+        return self._disk_sampler.sample(read_bytes, write_bytes)
 
     def _metadata(self):
         from ..models import CollectionMetadata
