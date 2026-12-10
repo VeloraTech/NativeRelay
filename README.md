@@ -82,6 +82,9 @@ The event contract does not require consumers to import a platform collector at 
 ## Documentation
 
 - [Architecture](docs/architecture.md)
+- [Hardware API](docs/hardware-contract.md)
+- [Hardware consumers](docs/hardware-consumers.md)
+- [Hardware support matrix](docs/hardware-support-matrix.md)
 - [Event model](docs/event-model.md)
 - [Linux support and limits](docs/linux-support.md)
 - [Platform support](docs/platform-support.md)
