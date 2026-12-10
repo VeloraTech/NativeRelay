@@ -11,7 +11,7 @@ import os
 import platform
 import subprocess
 import winreg
-from ...metrics import CpuUsageSampler, sum_windows_physical_disk_rates
+from ...metrics import CpuUsageSampler, DiskIoSampler
 from ctypes import wintypes
 
 from ..models import (
@@ -70,6 +70,113 @@ class _MEMORYSTATUSEX(ctypes.Structure):
     ]
 
 
+class _DISK_PERFORMANCE(ctypes.Structure):
+    """Layout returned by the Windows IOCTL_DISK_PERFORMANCE control code."""
+
+    _fields_ = [
+        ("BytesRead", ctypes.c_longlong),
+        ("BytesWritten", ctypes.c_longlong),
+        ("ReadTime", ctypes.c_longlong),
+        ("WriteTime", ctypes.c_longlong),
+        ("IdleTime", ctypes.c_longlong),
+        ("ReadCount", wintypes.DWORD),
+        ("WriteCount", wintypes.DWORD),
+        ("QueueDepth", wintypes.DWORD),
+        ("SplitCount", wintypes.DWORD),
+        ("QueryTime", ctypes.c_longlong),
+        ("StorageDeviceNumber", wintypes.DWORD),
+        ("StorageManagerName", wintypes.WCHAR * 8),
+    ]
+
+
+class _WindowsDiskIoCollector:
+    """Read cumulative physical-disk byte counters without WMI/PerfMon.
+
+    Handles are retained because IOCTL_DISK_PERFORMANCE enables counters.
+    Each successful enable is paired with IOCTL_DISK_PERFORMANCE_OFF on close.
+    """
+
+    IOCTL_DISK_PERFORMANCE = 0x00070020
+    IOCTL_DISK_PERFORMANCE_OFF = 0x00070024
+    MAX_PHYSICAL_DRIVES = 32
+    INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+    def __init__(self):
+        self._handles = []
+        self._initialized = False
+        self._configure_api()
+
+    @staticmethod
+    def _configure_api():
+        kernel32.CreateFileW.argtypes = [
+            wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+            wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+        ]
+        kernel32.CreateFileW.restype = wintypes.HANDLE
+        kernel32.DeviceIoControl.argtypes = [
+            wintypes.HANDLE, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+            wintypes.LPVOID, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
+            wintypes.LPVOID,
+        ]
+        kernel32.DeviceIoControl.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+
+    def _query(self, handle):
+        result = _DISK_PERFORMANCE()
+        returned = wintypes.DWORD()
+        ok = kernel32.DeviceIoControl(
+            handle, self.IOCTL_DISK_PERFORMANCE, None, 0,
+            ctypes.byref(result), ctypes.sizeof(result),
+            ctypes.byref(returned), None,
+        )
+        if not ok or returned.value < ctypes.sizeof(result):
+            return None
+        if result.BytesRead < 0 or result.BytesWritten < 0:
+            return None
+        return int(result.BytesRead), int(result.BytesWritten)
+
+    def _open_devices(self):
+        for index in range(self.MAX_PHYSICAL_DRIVES):
+            path = rf"\\.\PhysicalDrive{index}"
+            handle = kernel32.CreateFileW(
+                path, 0, 0x1 | 0x2, None, 3, 0x80, None
+            )
+            if handle == self.INVALID_HANDLE_VALUE:
+                continue
+            if self._query(handle) is None:
+                kernel32.CloseHandle(handle)
+                continue
+            self._handles.append(handle)
+        self._initialized = True
+
+    def sample_counters(self):
+        if not self._initialized:
+            self._open_devices()
+        read_total = 0
+        write_total = 0
+        found = False
+        for handle in tuple(self._handles):
+            values = self._query(handle)
+            if values is None:
+                continue
+            read_total += values[0]
+            write_total += values[1]
+            found = True
+        return (read_total, write_total) if found else (None, None)
+
+    def close(self):
+        for handle in self._handles:
+            returned = wintypes.DWORD()
+            kernel32.DeviceIoControl(
+                handle, self.IOCTL_DISK_PERFORMANCE_OFF, None, 0,
+                None, 0, ctypes.byref(returned), None,
+            )
+            kernel32.CloseHandle(handle)
+        self._handles.clear()
+        self._initialized = False
+
+
 class _DISPLAY_DEVICEW(ctypes.Structure):
     _fields_ = [
         ("cb", wintypes.DWORD),
@@ -86,6 +193,8 @@ class WindowsHardwareAdapter(HardwareAdapter):
 
     def __init__(self):
         self._cpu_sampler = CpuUsageSampler()
+        self._disk_io_sampler = DiskIoSampler()
+        self._disk_io_collector = _WindowsDiskIoCollector()
 
     def get_hardware_profile(self) -> HardwareProfile:
         os_info = self._collect_os()
@@ -144,12 +253,22 @@ class WindowsHardwareAdapter(HardwareAdapter):
         )
 
     def _collect_disk_io(self):
-        """Read formatted physical-disk throughput counters from Windows WMI."""
-        records = self._wmi(
-            "SELECT Name, DiskReadBytesPersec, DiskWriteBytesPersec "
-            "FROM Win32_PerfFormattedData_PerfDisk_PhysicalDisk"
-        )
-        return sum_windows_physical_disk_rates(records)
+        """Return aggregate physical-disk throughput using native Windows IOCTLs."""
+        read_bytes, write_bytes = self._disk_io_collector.sample_counters()
+        if read_bytes is None or write_bytes is None:
+            self._disk_io_sampler.reset()
+            return None, None
+        return self._disk_io_sampler.sample(read_bytes, write_bytes)
+
+    def close(self):
+        """Release native disk handles and disable their performance counters."""
+        self._disk_io_collector.close()
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
 
     # -- internal helpers --
 
