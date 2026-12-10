@@ -1,9 +1,9 @@
 # NativeRelay Hardware Contract
 
-Contract ID: `glb-viewer.hardware-profile`
+Contract ID: `nativerelay.hardware-profile`
 Version: `1.0.0`
 Provider: `NativeRelay`
-Status: implemented (branch `glb-nativerelay-contract`, not merged to `main`)
+Status: implemented.
 
 ## Purpose
 
@@ -20,7 +20,7 @@ All operations live in `nativerelay.hardware` and are platform-neutral. No platf
 Returns provider and contract identification:
 
 - `name`: `"NativeRelay"`
-- `contract_id`: `"glb-viewer.hardware-profile"`
+- `contract_id`: `"nativerelay.hardware-profile"`
 - `contract_version`: `"1.0.0"`
 - `supported_platforms`: `("windows", "linux", "darwin")`
 - `operations`: `("get_hardware_profile", "get_resource_snapshot", "get_provider_info")`
@@ -84,7 +84,7 @@ Adapters are registered by platform id (`windows`, `linux`, `darwin`) and are la
 
 ## JSON Schema
 
-`schemas/hardware-profile.schema.json` — Draft 2020-12 schema for `glb-viewer.hardware-profile` v1.0.0.
+`schemas/hardware-profile.schema.json` — Draft 2020-12 schema for `nativerelay.hardware-profile` v1.0.0.
 
 ## Example Fixtures
 
@@ -107,4 +107,4 @@ Adapters are registered by platform id (`windows`, `linux`, `darwin`) and are la
 - Preserves NativeRelay's existing process/file observability contracts and behavior
 - Python 3.11+, standard-library only, no runtime dependencies
 - Does not change the existing event schema or CLI
-- Branch `glb-nativerelay-contract` is intentionally separate from `main`; do not merge until reviewed
+
