@@ -122,6 +122,7 @@ class _WindowsDiskCounter:
         if not self.available:
             return None, None
         if pdh.PdhCollectQueryData(self._query) != 0:
+            self.close()
             return None, None
 
         rates = []
@@ -133,10 +134,12 @@ class _WindowsDiskCounter:
             if status != 0 or formatted.CStatus not in (
                 PDH_CSTATUS_VALID_DATA, PDH_CSTATUS_NEW_DATA
             ):
+                self.close()
                 return None, None
             value = float(formatted.value.double_value)
             from math import isfinite
             if not isfinite(value) or value < 0:
+                self.close()
                 return None, None
             rates.append(round(value, 2))
         return rates[0], rates[1]
@@ -250,6 +253,14 @@ class _MIB_IF_TABLE2(ctypes.Structure):
     ]
 
 
+iphlpapi.GetIfTable2.argtypes = [
+    ctypes.POINTER(ctypes.POINTER(_MIB_IF_TABLE2))
+]
+iphlpapi.GetIfTable2.restype = wintypes.DWORD
+iphlpapi.FreeMibTable.argtypes = [ctypes.c_void_p]
+iphlpapi.FreeMibTable.restype = None
+
+
 class WindowsHardwareAdapter(HardwareAdapter):
     platform = "windows"
 
@@ -321,7 +332,9 @@ class WindowsHardwareAdapter(HardwareAdapter):
         if self._disk_counter.available:
             # PDH maintains a persistent query and computes the formatted rate;
             # no PowerShell process or per-snapshot counter warm-up is needed.
-            return self._disk_counter.sample()
+            rates = self._disk_counter.sample()
+            if self._disk_counter.available or any(value is not None for value in rates):
+                return rates
 
         # Optional management-provider fallback for Windows installations
         # without the FileSystem Disk Activity performance counters.
