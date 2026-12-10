@@ -68,7 +68,7 @@ class DiskIoSampler:
         return round(read_delta / elapsed, 2), round(write_delta / elapsed, 2)
 
 
-def parse_linux_diskstats(content: str, partitions=()) -> tuple[int, int]:
+def parse_linux_diskstats(content: str, partitions=()) -> tuple[int | None, int | None]:
     """Return whole-device read/write bytes from Linux /proc/diskstats.
 
     Linux reports sectors in 512-byte units. Known partitions and common
