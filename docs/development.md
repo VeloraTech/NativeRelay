@@ -53,9 +53,12 @@ python -m nativerelay.cli hardware --json
 python -m nativerelay.cli hardware --watch --json
 ```
 
-The first resource snapshot establishes CPU and (on Linux) disk-counter
-baselines, so CPU utilization and Linux disk throughput may be `null`;
-subsequent samples calculate rates over the interval between calls. Redirect JSON output to a file when needed:
+The first resource snapshot establishes the CPU and Linux disk-counter
+baselines, so CPU utilization and Linux disk throughput may be `null`.
+Windows formatted disk counters provide interval rates directly when
+available; the filesystem fallback samples its formatted rates from
+PowerShell. Subsequent CPU/Linux samples calculate rates over the interval
+between calls. Redirect JSON output to a file when needed:
 
 ```powershell
 python -m nativerelay.cli hardware --json > hardware-profile.json
@@ -81,10 +84,16 @@ Partitions are identified through `/sys/class/block`; if that metadata is
 unavailable, Linux disk rates remain `null` rather than risk double-counting.
 Common virtual/stacked devices are also excluded to reduce counting the same
 I/O through both a logical layer and its backing device.
-On Windows the adapter uses the formatted
+On Windows the adapter first uses the formatted
 `Win32_PerfFormattedData_PerfDisk_PhysicalDisk` WMI provider and sums
 individual physical-disk instances, excluding its already-aggregated
-`_Total` row.
+`_Total` row. If that provider is unavailable, it reads the
+`FileSystem Disk Activity(_Total)` performance counters through
+`Get-Counter`. For this fallback, Windows' `CookedValue` is already the
+formatted bytes-per-second rate; NativeRelay must not delta the raw value
+again. This fallback measures host-wide filesystem activity, not strictly
+physical-device I/O, and the source distinction is documented rather than
+presented as equivalent hardware telemetry.
 
 The values are system-wide, not attributed to a process, drive letter,
 mount point, or individual file. A value of `0` means a valid source
