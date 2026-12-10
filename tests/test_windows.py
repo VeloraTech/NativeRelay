@@ -6,6 +6,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from threading import Lock
 
@@ -105,6 +106,21 @@ class WindowsNativeHardwareApiTests(unittest.TestCase):
         physical = self.adapter._physical_core_count()
         self.assertIsNotNone(physical)
         self.assertGreater(physical, 0)
+
+    def test_acpi_thermal_query_uses_root_wmi_namespace(self):
+        with patch.object(
+            self.adapter,
+            "_wmi",
+            return_value=[{"CurrentTemperature": 3182}],
+        ) as query:
+            zones = self.adapter._collect_thermal()
+
+        query.assert_called_once_with(
+            "SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature",
+            namespace="root\\wmi",
+        )
+        self.assertEqual(len(zones), 1)
+        self.assertAlmostEqual(zones[0].temperature_celsius, 45.05, places=2)
 
     def test_native_display_adapter_enumeration_is_well_formed(self):
         gpus = self.adapter._collect_gpus()
