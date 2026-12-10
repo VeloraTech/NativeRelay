@@ -91,6 +91,47 @@ class WindowsCollectorUnitTests(unittest.TestCase):
             self.assertEqual(opened.status, CollectorStatus.UNSUPPORTED)
 
 
+
+@unittest.skipUnless(platform.system() == "Windows", "native hardware API tests require Windows")
+class WindowsNativeHardwareApiTests(unittest.TestCase):
+    def setUp(self):
+        from nativerelay.hardware.platform.windows import WindowsHardwareAdapter
+        self.adapter = WindowsHardwareAdapter()
+
+    def test_native_cpu_identity_and_physical_topology(self):
+        cpu = self.adapter._collect_cpu()
+        self.assertGreater(cpu.logical_count, 0)
+        self.assertTrue(cpu.brand)
+        physical = self.adapter._physical_core_count()
+        self.assertTrue(physical is None or physical > 0)
+
+    def test_native_display_adapter_enumeration_is_well_formed(self):
+        gpus = self.adapter._collect_gpus()
+        self.assertIsInstance(gpus, tuple)
+        for gpu in gpus:
+            self.assertTrue(gpu.model)
+            self.assertIsNotNone(gpu.availability)
+
+    def test_native_ip_helper_network_counter_path(self):
+        first = self.adapter._collect_network_io()
+        time.sleep(0.15)
+        second = self.adapter._collect_network_io()
+        self.assertEqual(len(first), 2)
+        self.assertEqual(len(second), 2)
+        for value in second:
+            self.assertTrue(value is None or value >= 0)
+
+    def test_native_pdh_disk_counter_when_provider_exists(self):
+        if not self.adapter._disk_counter.available:
+            self.skipTest("FileSystem Disk Activity PDH counters are unavailable")
+        self.adapter._collect_disk_io()  # baseline
+        time.sleep(1.1)
+        rates = self.adapter._collect_disk_io()
+        self.assertTrue(any(value is not None for value in rates), rates)
+        for value in rates:
+            self.assertTrue(value is None or value >= 0)
+
+
 @unittest.skipUnless(platform.system() == "Windows", "live collector test requires Windows 10/11")
 class WindowsCollectorIntegrationTests(unittest.TestCase):
     def test_process_and_recursive_file_notifications(self):
