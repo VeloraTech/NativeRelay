@@ -77,8 +77,10 @@ The resource snapshot fields `disk_read_bytes_per_sec` and
 second. On Linux they are calculated from `/proc/diskstats` cumulative
 sector counters (512 bytes per sector) using a monotonic elapsed-time
 interval. The first sample is a baseline and therefore reports `null`.
-Partitions and common virtual/stacked devices are excluded to reduce
-counting the same I/O through both a logical layer and its backing device.
+Partitions are identified through `/sys/class/block`; if that metadata is
+unavailable, Linux disk rates remain `null` rather than risk double-counting.
+Common virtual/stacked devices are also excluded to reduce counting the same
+I/O through both a logical layer and its backing device.
 On Windows the adapter uses the formatted
 `Win32_PerfFormattedData_PerfDisk_PhysicalDisk` WMI provider and sums
 individual physical-disk instances, excluding its already-aggregated
