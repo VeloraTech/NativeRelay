@@ -72,6 +72,34 @@ belongs to the graphics application/runtime and is not inferred from the GPU
 model. Some metrics remain unavailable where Windows/Linux do not expose a
 consistent unprivileged source.
 
+The hardware profile is a snapshot. The watch command emits one resource
+snapshot per line (JSONL when `--json` is supplied). GPU device identity and
+driver information are distinct from a graphics API renderer; renderer selection
+belongs to the graphics application/runtime and is not inferred from the GPU
+model. Some metrics remain unavailable where Windows/Linux do not expose a
+consistent unprivileged source.
+
+### Native-first collection policy
+
+Use OS-provided interfaces before optional packages or command-line tools.
+The Windows adapter now uses the processor registry, processor-topology API,
+display enumeration API, memory/power APIs, IP Helper, and PDH for its core
+CPU/GPU/display/resource fields. WMI remains an optional fallback or
+enrichment source for physical storage inventory, thermal zones, and fields
+not reliably exposed by the simpler Win32 APIs. Do not assume every WMI class
+or provider is present on every Windows installation.
+
+The Linux adapter uses `/proc` and `/sys` for core resource and hardware
+discovery. GPU identity and connected display discovery start with PCI/DRM
+sysfs. A system `pci.ids` database, `lspci`, or `xrandr` may improve names
+or provide fallback details, but basic collection must not require them.
+No third-party Python runtime dependency is introduced by these adapters.
+
+When adding a metric, record the exact OS interface, required permissions,
+scope, counter units, baseline behavior, and unavailable conditions. Prefer
+returning `null`/unavailable over guessing. Keep optional enrichment isolated
+so its absence cannot prevent native collection.
+
 
 ### Disk throughput semantics and validation
 
