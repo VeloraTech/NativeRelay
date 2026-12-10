@@ -201,31 +201,3 @@ def sum_windows_physical_disk_rates(records) -> tuple[int | None, int | None]:
         write_total += write_value
         found = True
     return (read_total, write_total) if found else (None, None)
-
-
-
-def parse_windows_filesystem_disk_rates(records) -> tuple[float | None, float | None]:
-    """Read already-formatted Windows FileSystem Disk Activity rates.
-
-    Get-Counter exposes CookedValue in bytes per second for these rate
-    counters. Only the _Total instance is requested by the adapter. Status 0
-    is the Windows success status; invalid or missing samples remain None.
-    """
-    from math import isfinite
-
-    read_rate = None
-    write_rate = None
-    for record in records:
-        path = str(record.get("Path", "")).lower()
-        try:
-            status = int(record.get("Status"))
-            value = float(record.get("CookedValue"))
-        except (TypeError, ValueError, OverflowError):
-            continue
-        if status != 0 or not isfinite(value) or value < 0:
-            continue
-        if path.endswith("\\filesystem bytes read"):
-            read_rate = round(value, 2)
-        elif path.endswith("\\filesystem bytes written"):
-            write_rate = round(value, 2)
-    return read_rate, write_rate
