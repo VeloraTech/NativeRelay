@@ -141,7 +141,7 @@ class WindowsNativeHardwareApiTests(unittest.TestCase):
             patch.object(self.adapter, "_collect_cpu_usage", return_value=None),
             patch.object(self.adapter, "_collect_disk_io", return_value=(None, None)),
             patch.object(self.adapter, "_collect_network_io", return_value=(None, None)),
-            patch.object(self.adapter, "_collect_thermal", return_value=zones),
+            patch.object(self.adapter, "_collect_thermal_cached", return_value=zones),
         ):
             snapshot = self.adapter.get_resource_snapshot()
 
