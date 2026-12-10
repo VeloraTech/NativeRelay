@@ -53,16 +53,19 @@ baseline and returns `null`; later samples calculate counter deltas divided
 by elapsed monotonic time. Counter resets or invalid intervals return
 `null` and establish a new baseline.
 
-On Windows, NativeRelay first reads the formatted
-`Win32_PerfFormattedData_PerfDisk_PhysicalDisk` WMI provider and sums
-per-device read/write byte rates, excluding its aggregate `_Total` row.
-If that provider is unavailable, it falls back to the
-`FileSystem Disk Activity(_Total)` performance counters. Windows supplies
-these fallback rates as formatted `CookedValue` samples; NativeRelay does
-not calculate a second delta from their cumulative raw values. The fallback
-represents host-wide filesystem read/write activity, not physical-device
-traffic, so its scope is intentionally documented as different. If neither
-source returns valid samples, both disk rates are `null`.
+On Windows, NativeRelay uses the built-in Performance Data Helper (PDH)
+API through `ctypes` to maintain a persistent query for the
+`FileSystem Disk Activity(_Total)` read/write byte-rate counters. PDH is a
+Windows system API; no PowerShell process, WMI provider, Python package, or
+administrator shell is required for this path. The first collection primes
+the rate counters; later collections return PDH-formatted bytes per second.
+If these counters cannot be opened or return invalid data, NativeRelay falls
+back to the optional `Win32_PerfFormattedData_PerfDisk_PhysicalDisk` WMI
+provider and sums per-device rates, excluding its aggregate `_Total` row.
+The PDH counters represent host-wide filesystem activity, not strictly
+physical-device traffic. The WMI fallback represents physical-device
+throughput. Their scope difference is intentional and must not be hidden.
+If neither source returns valid samples, both disk rates are `null`.
 
 These are host-level disk counters, not per-process or per-volume attribution.
 They may include operating-system, background, paging, and other process I/O.
