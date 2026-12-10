@@ -1,6 +1,6 @@
 # NativeRelay Hardware Support Matrix
 
-Contract: `glb-viewer.hardware-profile` v1.0.0
+Contract: `nativerelay.hardware-profile` v1.0.0
 
 ## Field Support by Platform
 
