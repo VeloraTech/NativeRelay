@@ -8,6 +8,7 @@ import time
 import unittest
 from unittest.mock import patch
 from pathlib import Path
+from types import SimpleNamespace
 from threading import Lock
 
 from collectors.windows.collector import (
@@ -17,6 +18,7 @@ from collectors.windows.collector import (
 )
 from nativerelay.model import CollectorStatus, EventType
 from nativerelay.stream import EventStream
+from nativerelay.hardware.models import Availability, ThermalZone
 
 
 class WindowsCollectorUnitTests(unittest.TestCase):
@@ -121,6 +123,29 @@ class WindowsNativeHardwareApiTests(unittest.TestCase):
         )
         self.assertEqual(len(zones), 1)
         self.assertAlmostEqual(zones[0].temperature_celsius, 45.05, places=2)
+
+    def test_resource_snapshot_uses_highest_available_thermal_zone(self):
+        memory = SimpleNamespace(total_bytes=100, available_bytes=40, usage_percent=60.0)
+        power = SimpleNamespace(battery=SimpleNamespace(
+            charge_percent=None, charging=None
+        ))
+        zones = (
+            ThermalZone(id="zone-a", temperature_celsius=42.0),
+            ThermalZone(id="zone-b", temperature_celsius=57.5),
+            ThermalZone(id="zone-c", temperature_celsius=None,
+                        availability=Availability.UNAVAILABLE),
+        )
+        with (
+            patch.object(self.adapter, "_collect_memory", return_value=memory),
+            patch.object(self.adapter, "_collect_power", return_value=power),
+            patch.object(self.adapter, "_collect_cpu_usage", return_value=None),
+            patch.object(self.adapter, "_collect_disk_io", return_value=(None, None)),
+            patch.object(self.adapter, "_collect_network_io", return_value=(None, None)),
+            patch.object(self.adapter, "_collect_thermal", return_value=zones),
+        ):
+            snapshot = self.adapter.get_resource_snapshot()
+
+        self.assertEqual(snapshot.temperature_celsius, 57.5)
 
     def test_native_display_adapter_enumeration_is_well_formed(self):
         gpus = self.adapter._collect_gpus()
