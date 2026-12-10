@@ -46,14 +46,21 @@ class DiskIoSampler:
         self._previous = None
         self._lock = Lock()
 
-    def sample(self, read_bytes: int, write_bytes: int, now: float | None = None):
+    def reset(self):
+        """Discard the current baseline after a source becomes unavailable."""
+        with self._lock:
+            self._previous = None
+
+    def sample(self, read_bytes: int | None, write_bytes: int | None, now: float | None = None):
         from math import isfinite
         if (not isinstance(read_bytes, int) or isinstance(read_bytes, bool)
                 or not isinstance(write_bytes, int) or isinstance(write_bytes, bool)
                 or read_bytes < 0 or write_bytes < 0):
+            self.reset()
             return None, None
         timestamp = self._clock() if now is None else now
         if not isinstance(timestamp, (int, float)) or not isfinite(timestamp):
+            self.reset()
             return None, None
         with self._lock:
             previous = self._previous
