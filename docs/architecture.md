@@ -36,3 +36,32 @@ or Event contracts.
 The hardware API is available from both `nativerelay.hardware` and the package
 root. It does not transmit collected information. A metric that the native
 adapter cannot obtain is represented as unavailable rather than fabricated.
+
+
+## Disk throughput collection
+
+Resource snapshots expose aggregate `disk_read_bytes_per_sec` and
+`disk_write_bytes_per_sec` values in **bytes per second**. These are rates
+over the latest sampling interval, not lifetime totals or disk capacity.
+
+On Linux, NativeRelay reads cumulative sector counters from `/proc/diskstats`
+and converts the kernel's 512-byte sectors into bytes. It uses
+`/sys/class/block` to exclude partitions and common virtual or stacked
+block-device names to reduce double-counting. If sysfs partition metadata is
+unavailable, it reports `null` rather than risk double-counting. The first sample establishes a
+baseline and returns `null`; later samples calculate counter deltas divided
+by elapsed monotonic time. Counter resets or invalid intervals return
+`null` and establish a new baseline.
+
+On Windows, NativeRelay reads the formatted
+`Win32_PerfFormattedData_PerfDisk_PhysicalDisk` WMI provider and sums
+per-device read/write byte rates. The provider's `_Total` instance is
+intentionally excluded because adding it to individual devices would count
+the same I/O twice. If the provider is unavailable or returns no valid device
+instances, both disk rates are `null`.
+
+These are host-level disk counters, not per-process or per-volume attribution.
+They may include operating-system, background, paging, and other process I/O.
+Rates can be zero during an idle interval. A `null` value means the source
+did not provide a valid measurement; it does not mean zero activity. Disk
+rates are independent of the static storage inventory in the hardware profile.

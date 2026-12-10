@@ -53,9 +53,9 @@ python -m nativerelay.cli hardware --json
 python -m nativerelay.cli hardware --watch --json
 ```
 
-The first resource snapshot establishes a CPU-counter baseline, so its CPU
-utilization may be `null`; subsequent samples calculate utilization over the
-interval between calls. Redirect JSON output to a file when needed:
+The first resource snapshot establishes CPU and (on Linux) disk-counter
+baselines, so CPU utilization and Linux disk throughput may be `null`;
+subsequent samples calculate rates over the interval between calls. Redirect JSON output to a file when needed:
 
 ```powershell
 python -m nativerelay.cli hardware --json > hardware-profile.json
@@ -68,3 +68,38 @@ driver information are distinct from a graphics API renderer; renderer selection
 belongs to the graphics application/runtime and is not inferred from the GPU
 model. Some metrics remain unavailable where Windows/Linux do not expose a
 consistent unprivileged source.
+
+
+### Disk throughput semantics and validation
+
+The resource snapshot fields `disk_read_bytes_per_sec` and
+`disk_write_bytes_per_sec` are aggregate host disk rates in bytes per
+second. On Linux they are calculated from `/proc/diskstats` cumulative
+sector counters (512 bytes per sector) using a monotonic elapsed-time
+interval. The first sample is a baseline and therefore reports `null`.
+Partitions are identified through `/sys/class/block`; if that metadata is
+unavailable, Linux disk rates remain `null` rather than risk double-counting.
+Common virtual/stacked devices are also excluded to reduce counting the same
+I/O through both a logical layer and its backing device.
+On Windows the adapter uses the formatted
+`Win32_PerfFormattedData_PerfDisk_PhysicalDisk` WMI provider and sums
+individual physical-disk instances, excluding its already-aggregated
+`_Total` row.
+
+The values are system-wide, not attributed to a process, drive letter,
+mount point, or individual file. A value of `0` means a valid source
+reported no throughput during the interval; `null` means no valid
+measurement was available (including the first Linux sample, provider
+failure, or an invalid/reset counter interval). The fields remain present
+in JSON so existing consumers retain the same schema.
+
+Run the deterministic cross-platform sampler and parser tests with:
+
+```powershell
+python -m unittest discover -s tests -p test_metrics.py -v
+```
+
+On Windows, inspect at least two consecutive watch snapshots. Generate
+controlled disk activity between samples to check that rates rise above
+zero; idle samples may correctly report zero. WMI provider availability
+varies by Windows installation and performance-counter configuration.

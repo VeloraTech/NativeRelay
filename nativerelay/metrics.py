@@ -30,3 +30,96 @@ class CpuUsageSampler:
         if total_delta <= 0 or idle_delta < 0 or idle_delta > total_delta:
             return None
         return round(((total_delta - idle_delta) / total_delta) * 100.0, 2)
+
+
+class DiskIoSampler:
+    """Convert cumulative disk byte counters into interval throughput.
+
+    The first valid sample establishes a baseline and returns (None, None).
+    Counter resets or invalid intervals return unavailable values and reset
+    the baseline. Rates are expressed in bytes per second.
+    """
+
+    def __init__(self):
+        from time import monotonic
+        self._clock = monotonic
+        self._previous = None
+        self._lock = Lock()
+
+    def reset(self):
+        """Discard the current baseline after a source becomes unavailable."""
+        with self._lock:
+            self._previous = None
+
+    def sample(self, read_bytes: int | None, write_bytes: int | None, now: float | None = None):
+        from math import isfinite
+        if (not isinstance(read_bytes, int) or isinstance(read_bytes, bool)
+                or not isinstance(write_bytes, int) or isinstance(write_bytes, bool)
+                or read_bytes < 0 or write_bytes < 0):
+            self.reset()
+            return None, None
+        timestamp = self._clock() if now is None else now
+        if not isinstance(timestamp, (int, float)) or not isfinite(timestamp):
+            self.reset()
+            return None, None
+        with self._lock:
+            previous = self._previous
+            self._previous = (read_bytes, write_bytes, float(timestamp))
+        if previous is None:
+            return None, None
+        read_delta = read_bytes - previous[0]
+        write_delta = write_bytes - previous[1]
+        elapsed = float(timestamp) - previous[2]
+        if elapsed <= 0 or read_delta < 0 or write_delta < 0:
+            return None, None
+        return round(read_delta / elapsed, 2), round(write_delta / elapsed, 2)
+
+
+def parse_linux_diskstats(content: str, partitions=()) -> tuple[int | None, int | None]:
+    """Return whole-device read/write bytes from Linux /proc/diskstats.
+
+    Linux reports sectors in 512-byte units. Known partitions and common
+    virtual/stacked devices are excluded to reduce duplicate accounting.
+    """
+    partition_names = set(partitions)
+    read_sectors = 0
+    write_sectors = 0
+    valid_devices = 0
+    excluded_prefixes = ("loop", "ram", "dm-", "md", "zram", "fd", "sr")
+    for line in content.splitlines():
+        fields = line.split()
+        if len(fields) < 10:
+            continue
+        name = fields[2]
+        if name in partition_names or name.startswith(excluded_prefixes):
+            continue
+        try:
+            read_sectors += int(fields[5])
+            write_sectors += int(fields[9])
+            valid_devices += 1
+        except ValueError:
+            continue
+    if not valid_devices:
+        return None, None
+    return read_sectors * 512, write_sectors * 512
+
+
+def sum_windows_physical_disk_rates(records) -> tuple[int | None, int | None]:
+    """Sum per-device Windows formatted counters without double-counting _Total."""
+    read_total = 0
+    write_total = 0
+    found = False
+    for record in records:
+        if str(record.get("Name", "")).strip().lower() == "_total":
+            continue
+        try:
+            read_value = int(record.get("DiskReadBytesPersec"))
+            write_value = int(record.get("DiskWriteBytesPersec"))
+        except (TypeError, ValueError):
+            continue
+        if read_value < 0 or write_value < 0:
+            continue
+        read_total += read_value
+        write_total += write_value
+        found = True
+    return (read_total, write_total) if found else (None, None)
