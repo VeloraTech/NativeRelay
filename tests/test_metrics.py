@@ -47,6 +47,13 @@ class DiskIoSamplerTests(unittest.TestCase):
         sampler.sample(100, 100, now=1.0)
         self.assertEqual(sampler.sample(200, 200, now=1.0), (None, None))
 
+    def test_unavailable_source_resets_old_baseline(self):
+        sampler = DiskIoSampler()
+        sampler.sample(100, 100, now=1.0)
+        self.assertEqual(sampler.sample(None, None, now=2.0), (None, None))
+        self.assertEqual(sampler.sample(200, 200, now=3.0), (None, None))
+        self.assertEqual(sampler.sample(300, 400, now=4.0), (100.0, 200.0))
+
 
 class WindowsDiskRateAggregationTests(unittest.TestCase):
     def test_windows_disk_rates_sum_devices_but_not_total_instance(self):
