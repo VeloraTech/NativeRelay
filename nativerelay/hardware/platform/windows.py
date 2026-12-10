@@ -11,7 +11,7 @@ import os
 import platform
 import subprocess
 import winreg
-from ...metrics import CpuUsageSampler, sum_windows_physical_disk_rates
+from ...metrics import (\n    CpuUsageSampler, parse_windows_filesystem_disk_rates,\n    sum_windows_physical_disk_rates,\n)
 from ctypes import wintypes
 
 from ..models import (
@@ -144,12 +144,47 @@ class WindowsHardwareAdapter(HardwareAdapter):
         )
 
     def _collect_disk_io(self):
-        """Read formatted physical-disk throughput counters from Windows WMI."""
+        """Read Windows disk rates, falling back to filesystem activity counters."""
         records = self._wmi(
             "SELECT Name, DiskReadBytesPersec, DiskWriteBytesPersec "
             "FROM Win32_PerfFormattedData_PerfDisk_PhysicalDisk"
         )
-        return sum_windows_physical_disk_rates(records)
+        physical_rates = sum_windows_physical_disk_rates(records)
+        if any(value is not None for value in physical_rates):
+            return physical_rates
+
+        # Some Windows installations do not expose the PhysicalDisk WMI
+        # provider/counter set. The FileSystem Disk Activity _Total counters
+        # are a useful host-wide fallback, but represent filesystem activity
+        # rather than physical-device I/O.
+        return self._collect_filesystem_disk_rates()
+
+    def _collect_filesystem_disk_rates(self):
+        """Return Windows FileSystem Disk Activity rates in bytes per second."""
+        ps = (
+            "$paths = @("
+            "'\\\\FileSystem Disk Activity(_Total)\\FileSystem Bytes Read',"
+            "'\\\\FileSystem Disk Activity(_Total)\\FileSystem Bytes Written'"
+            ");"
+            "Get-Counter -Counter $paths -SampleInterval 1 -MaxSamples 2 | "
+            "Select-Object -Last 1 | ForEach-Object { $_.CounterSamples | "
+            "Select-Object Path, CookedValue, Status } | ConvertTo-Json -Compress"
+        )
+        try:
+            result = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ps],
+                capture_output=True, text=True, timeout=8,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None, None
+        if result.returncode != 0 or not result.stdout.strip():
+            return None, None
+        try:
+            data = json.loads(result.stdout)
+        except json.JSONDecodeError:
+            return None, None
+        records = [data] if isinstance(data, dict) else data if isinstance(data, list) else []
+        return parse_windows_filesystem_disk_rates(records)
 
     # -- internal helpers --
 
