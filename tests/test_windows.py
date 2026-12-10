@@ -103,7 +103,8 @@ class WindowsNativeHardwareApiTests(unittest.TestCase):
         self.assertGreater(cpu.logical_count, 0)
         self.assertTrue(cpu.brand)
         physical = self.adapter._physical_core_count()
-        self.assertTrue(physical is None or physical > 0)
+        self.assertIsNotNone(physical)
+        self.assertGreater(physical, 0)
 
     def test_native_display_adapter_enumeration_is_well_formed(self):
         gpus = self.adapter._collect_gpus()
@@ -118,15 +119,18 @@ class WindowsNativeHardwareApiTests(unittest.TestCase):
         second = self.adapter._collect_network_io()
         self.assertEqual(len(first), 2)
         self.assertEqual(len(second), 2)
+        self.assertTrue(any(value is not None for value in second), second)
         for value in second:
             self.assertTrue(value is None or value >= 0)
 
     def test_native_pdh_disk_counter_when_provider_exists(self):
         if not self.adapter._disk_counter.available:
             self.skipTest("FileSystem Disk Activity PDH counters are unavailable")
-        self.adapter._collect_disk_io()  # baseline
+        counter = self.adapter._disk_counter
+        counter.sample()  # baseline
         time.sleep(1.1)
-        rates = self.adapter._collect_disk_io()
+        rates = counter.sample()
+        self.assertTrue(counter.available, "PDH query unexpectedly became unavailable")
         self.assertTrue(any(value is not None for value in rates), rates)
         for value in rates:
             self.assertTrue(value is None or value >= 0)
