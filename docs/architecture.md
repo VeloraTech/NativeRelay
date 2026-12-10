@@ -37,6 +37,42 @@ The hardware API is available from both `nativerelay.hardware` and the package
 root. It does not transmit collected information. A metric that the native
 adapter cannot obtain is represented as unavailable rather than fabricated.
 
+The hardware API is available from both `nativerelay.hardware` and the package
+root. It does not transmit collected information. A metric that the native
+adapter cannot obtain is represented as unavailable rather than fabricated.
+
+### Native-first hardware sources
+
+Platform adapters prefer interfaces supplied by the operating system itself.
+On Windows, CPU identity comes from the system processor registry and physical
+core topology from `GetLogicalProcessorInformationEx`; GPU/display adapter
+identity comes from `EnumDisplayDevicesW`; memory and battery data come from
+`GlobalMemoryStatusEx` and `GetSystemPowerStatus`; display modes come from
+the Win32 display APIs; network counters come from IP Helper; and disk rates
+come from PDH. These paths use Windows APIs through Python's standard-library
+`ctypes`, not third-party Python packages.
+
+WMI is an optional fallback/enrichment source where Windows does not expose a
+simple, consistently available user-mode API for the requested inventory.
+The current adapter still uses it for physical storage inventory and thermal
+zones, and as a fallback for disk counters and incomplete CPU/GPU identity.
+A WMI class/provider may be absent or disabled on a particular installation;
+failure must leave the corresponding field unavailable, not fail the entire
+hardware profile. The collector must not assume that a specific WMI provider
+exists merely because the OS is Windows.
+
+On Linux, CPU, memory, power, thermal, storage, disk and network counters are
+read from `/proc` and `/sys`. GPU PCI identity and display connector/mode
+discovery use kernel sysfs first. The optional `pci.ids` database can provide
+friendly GPU model names; `lspci` and `xrandr` are fallback/enrichment
+utilities, not requirements for basic collection. Missing enrichment must
+not prevent collection of native identifiers.
+
+Native-first does not mean inventing unsupported values or bypassing OS
+permissions. If the OS does not expose a value through a supported interface,
+NativeRelay reports it as unavailable. It also does not imply a kernel driver
+or administrator privileges unless a specific facility requires them.
+
 
 ## Disk throughput collection
 
