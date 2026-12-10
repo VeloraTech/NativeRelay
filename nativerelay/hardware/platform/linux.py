@@ -140,6 +140,7 @@ class LinuxHardwareAdapter(HardwareAdapter):
         """Return aggregate whole-device disk throughput in bytes/second."""
         content = self._read_file("/proc/diskstats")
         if content is None:
+            self._disk_sampler.reset()
             return None, None
         partitions = set()
         try:
@@ -147,6 +148,7 @@ class LinuxHardwareAdapter(HardwareAdapter):
         except OSError:
             # Without sysfs partition metadata, summing diskstats could count
             # both a whole disk and its partitions. Prefer null to bad totals.
+            self._disk_sampler.reset()
             return None, None
         for name in block_devices:
             marker = os.path.join("/sys/class/block", name, "partition")
