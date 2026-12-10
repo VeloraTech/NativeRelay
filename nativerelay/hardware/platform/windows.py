@@ -11,6 +11,7 @@ import os
 import platform
 import subprocess
 import winreg
+from ...metrics import CpuUsageSampler
 from ctypes import wintypes
 
 from ..models import (
@@ -35,6 +36,13 @@ from .base import HardwareAdapter
 
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 user32 = ctypes.WinDLL("user32", use_last_error=True)
+
+
+class _FILETIME(ctypes.Structure):
+    _fields_ = [("dwLowDateTime", wintypes.DWORD), ("dwHighDateTime", wintypes.DWORD)]
+
+    def as_int(self):
+        return (int(self.dwHighDateTime) << 32) | int(self.dwLowDateTime)
 
 
 class _SYSTEM_POWER_STATUS(ctypes.Structure):
@@ -76,6 +84,9 @@ class _DISPLAY_DEVICEW(ctypes.Structure):
 class WindowsHardwareAdapter(HardwareAdapter):
     platform = "windows"
 
+    def __init__(self):
+        self._cpu_sampler = CpuUsageSampler()
+
     def get_hardware_profile(self) -> HardwareProfile:
         os_info = self._collect_os()
         cpu = self._collect_cpu()
@@ -103,21 +114,54 @@ class WindowsHardwareAdapter(HardwareAdapter):
 
         memory = self._collect_memory()
         power = self._collect_power()
+        cpu_usage = self._collect_cpu_usage()
+        memory_used = (memory.total_bytes - memory.available_bytes
+                       if memory.available_bytes is not None and memory.total_bytes >= memory.available_bytes
+                       else None)
+        battery_charge = power.battery.charge_percent if power and power.battery else None
+        battery_charging = power.battery.charging if power and power.battery else None
+        snapshot_availability = (
+            Availability.AVAILABLE
+            if any(value is not None for value in (
+                cpu_usage, memory_used, memory.usage_percent,
+                battery_charge, battery_charging,
+            ))
+            else Availability.UNAVAILABLE
+        )
         return ResourceSnapshot(
-            cpu_usage_percent=None,
-            memory_usage_bytes=memory.available_bytes,
+            cpu_usage_percent=cpu_usage,
+            memory_usage_bytes=memory_used,
             memory_usage_percent=memory.usage_percent,
             disk_read_bytes_per_sec=None,
             disk_write_bytes_per_sec=None,
             network_sent_bytes_per_sec=None,
             network_recv_bytes_per_sec=None,
-            battery_charge_percent=power.battery.charge_percent if power and power.battery else None,
-            battery_charging=power.battery.charging if power and power.battery else None,
+            battery_charge_percent=battery_charge,
+            battery_charging=battery_charging,
             temperature_celsius=None,
-            availability=power.availability,
+            availability=snapshot_availability,
         )
 
     # -- internal helpers --
+
+    def _collect_cpu_usage(self):
+        """Return CPU busy percentage since the previous sample, if available."""
+        idle = _FILETIME()
+        kernel = _FILETIME()
+        user = _FILETIME()
+        try:
+            ok = kernel32.GetSystemTimes(
+                ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)
+            )
+        except (AttributeError, OSError):
+            return None
+        if not ok:
+            return None
+        idle_ticks = idle.as_int()
+        kernel_ticks = kernel.as_int()
+        user_ticks = user.as_int()
+        # Windows kernel time includes idle time.
+        return self._cpu_sampler.sample(kernel_ticks + user_ticks, idle_ticks)
 
     def _metadata(self):
         from ..models import CollectionMetadata
@@ -234,11 +278,15 @@ class WindowsHardwareAdapter(HardwareAdapter):
             vendor_raw = (rec.get("VideoProcessor") or "").lower()
             vendor = self._map_gpu_vendor(vendor_raw)
             vram = rec.get("AdapterRAM")
+            # Win32_VideoController.AdapterRAM is a 32-bit field; maxed values
+            # cannot describe modern GPUs with more than 4 GiB of dedicated VRAM.
+            vram_bytes = (int(vram) if isinstance(vram, (int, float))
+                          and 0 < int(vram) < 0xFFFFFFFF else None)
             driver = rec.get("DriverVersion")
             devices.append(GpuDevice(
                 vendor=vendor,
                 model=model,
-                vram_bytes=int(vram) if isinstance(vram, (int, float)) else None,
+                vram_bytes=vram_bytes,
                 driver_version=driver if isinstance(driver, str) else None,
                 availability=Availability.AVAILABLE,
             ))
@@ -262,18 +310,22 @@ class WindowsHardwareAdapter(HardwareAdapter):
         status = _SYSTEM_POWER_STATUS()
         if kernel32.GetSystemPowerStatus(ctypes.byref(status)):
             ac_line = status.ACLineStatus
-            source = PowerSource.AC if ac_line == 1 else (PowerSource.BATTERY if ac_line == 255 else PowerSource.UNKNOWN)
             battery_flag = status.BatteryFlag
-            present = battery_flag not in (255, 0)
-            charging = None
-            if present:
-                charging = bool(battery_flag & 8)
+            ac_present = True if ac_line == 1 else (False if ac_line == 0 else None)
+            source = (
+                PowerSource.AC if ac_present is True
+                else PowerSource.BATTERY if ac_present is False and battery_flag != 128
+                else PowerSource.UNKNOWN
+            )
+            # BatteryFlag 128 means no system battery; 255 means unknown.
+            present = battery_flag not in (128, 255)
+            charging = bool(battery_flag & 8) if present else None
             charge_pct = status.BatteryLifePercent
             if charge_pct == 255:
                 charge_pct = None
             return PowerInfo(
                 source=source,
-                ac_present=(ac_line == 1),
+                ac_present=ac_present,
                 battery=BatteryInfo(
                     present=present,
                     charging=charging,

@@ -21,3 +21,18 @@ This architecture normalizes the interface, not the underlying guarantees. A con
 The current scope is a directory selected by the caller. Process lifecycle events are host-visible kernel notifications, subject to kernel policy and event loss. File events use a mount mark filtered to that directory. The local event stream is bounded and does not persist events. JSON is a serialization/debug format, not a trusted or tamper-proof ledger.
 
 NativeRelay reports observations only. Process IDs are not application identities; file opens are not proof that file data was read. Higher-level identity or interpretation remains the responsibility of a consumer. NativeRelay has no AgentTrace dependency or integration logic.
+
+
+## Information providers
+
+NativeRelay also exposes local information providers through the hardware contract.
+Hardware profiles are point-in-time snapshots; resource snapshots contain dynamic
+measurements and may be polled by the caller. These are intentionally separate
+from the v1 process/filesystem Event schema. The additive
+`nativerelay.capabilities` report normalizes availability for event collectors
+and information providers without changing the existing collector Capability
+or Event contracts.
+
+The hardware API is available from both `nativerelay.hardware` and the package
+root. It does not transmit collected information. A metric that the native
+adapter cannot obtain is represented as unavailable rather than fabricated.

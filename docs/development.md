@@ -39,3 +39,32 @@ python -m unittest discover -s tests -p test_windows.py -v
 The live integration test passed on Windows 10 and hosted Windows Server 2022/2025 runners. The local Windows 10 run used Toolhelp polling because WMI tracing was unavailable. No Windows 11 client was available, and WMI-backed process delivery has not yet been verified on a host that permits the subscription. Windows Server CI is useful regression coverage, but is not a substitute for Windows 11 client validation. File notifications do not include process identity, and Windows file-open events are unsupported.
 
 The legacy `observe --json` command emits one compact JSON event per line. The installed `nativerelay run --format json` command is intended for machine consumers: event lines use the canonical event schema, and `nativerelay.status` / `nativerelay.loss` control records make startup, health changes, known loss, and shutdown explicit. All human diagnostics go to stderr. Ctrl-C and SIGTERM stop the collector and drain already-buffered events before the final status record. Exit codes are 0 for clean shutdown, 2 for argument errors, 3 when collection cannot start or has no available source, and 4 for runtime failure. Stream overflow rejects new events; neither stream drops nor native-source loss can be recovered.
+
+
+## Hardware and resource information
+
+The package-root API and CLI are available without installing third-party
+runtime dependencies:
+
+```powershell
+python -c "from nativerelay import get_hardware_profile; print(get_hardware_profile().to_json())"
+python -m nativerelay.cli hardware
+python -m nativerelay.cli hardware --json
+python -m nativerelay.cli hardware --watch --json
+```
+
+The first resource snapshot establishes a CPU-counter baseline, so its CPU
+utilization may be `null`; subsequent samples calculate utilization over the
+interval between calls. Redirect JSON output to a file when needed:
+
+```powershell
+python -m nativerelay.cli hardware --json > hardware-profile.json
+python -m nativerelay.cli hardware --watch --json > resource-snapshots.jsonl
+```
+
+The hardware profile is a snapshot. The watch command emits one resource
+snapshot per line (JSONL when `--json` is supplied). GPU device identity and
+driver information are distinct from a graphics API renderer; renderer selection
+belongs to the graphics application/runtime and is not inferred from the GPU
+model. Some metrics remain unavailable where Windows/Linux do not expose a
+consistent unprivileged source.
