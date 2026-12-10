@@ -69,3 +69,21 @@ They may include operating-system, background, paging, and other process I/O.
 Rates can be zero during an idle interval. A `null` value means the source
 did not provide a valid measurement; it does not mean zero activity. Disk
 rates are independent of the static storage inventory in the hardware profile.
+
+## Network throughput collection
+
+Resource snapshots expose aggregate `network_recv_bytes_per_sec` and
+`network_sent_bytes_per_sec` in bytes per second. Linux reads cumulative
+interface byte counters from `/proc/net/dev`; Windows reads cumulative
+interface octet counters through the built-in IP Helper `GetIfTable2` API.
+Neither path requires a Python package, WMI, PowerShell, or an administrator
+shell. The first valid sample establishes a baseline. Later samples calculate
+counter deltas over monotonic elapsed time. Counter resets, unavailable
+interfaces, and invalid intervals produce `null` and reset the baseline.
+
+Loopback is excluded. Windows also excludes down interfaces and tunnel
+interfaces. Other virtual or bridged interfaces may expose the same traffic
+at more than one network layer; the aggregate is therefore a host interface
+counter total, not a guaranteed wire-level unique-byte count. The counters
+include all protocols and processes and do not provide per-process attribution.
+A valid idle interval may report zero; `null` means no valid measurement.
