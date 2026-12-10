@@ -302,6 +302,13 @@ class WindowsHardwareAdapter(HardwareAdapter):
         cpu_usage = self._collect_cpu_usage()
         disk_read, disk_write = self._collect_disk_io()
         network_recv, network_sent = self._collect_network_io()
+        thermal = self._collect_thermal()
+        temperature = max(
+            (zone.temperature_celsius for zone in thermal
+             if zone.temperature_celsius is not None
+             and zone.availability == Availability.AVAILABLE),
+            default=None,
+        )
         memory_used = (memory.total_bytes - memory.available_bytes
                        if memory.available_bytes is not None and memory.total_bytes >= memory.available_bytes
                        else None)
@@ -312,7 +319,7 @@ class WindowsHardwareAdapter(HardwareAdapter):
             if any(value is not None for value in (
                 cpu_usage, memory_used, memory.usage_percent,
                 battery_charge, battery_charging, disk_read, disk_write,
-                network_recv, network_sent,
+                network_recv, network_sent, temperature,
             ))
             else Availability.UNAVAILABLE
         )
@@ -326,7 +333,7 @@ class WindowsHardwareAdapter(HardwareAdapter):
             network_recv_bytes_per_sec=network_recv,
             battery_charge_percent=battery_charge,
             battery_charging=battery_charging,
-            temperature_celsius=None,
+            temperature_celsius=temperature,
             availability=snapshot_availability,
         )
 
@@ -413,12 +420,12 @@ class WindowsHardwareAdapter(HardwareAdapter):
         from ..models import CollectionMetadata
         return CollectionMetadata(platform=self.platform)
 
-    def _wmi(self, query: str):
+    def _wmi(self, query: str, namespace: str = "root\\cimv2"):
         """Run a WMI query via PowerShell and return parsed JSON records."""
         ps = (
             "$console = [Console]::OutputEncoding;"
             "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false);"
-            f"Get-WmiObject -Query '{query}' | Select-Object * | ConvertTo-Json -Depth 3;"
+            f"Get-WmiObject -Namespace '{namespace}' -Query '{query}' | Select-Object * | ConvertTo-Json -Depth 3;"
             "[Console]::OutputEncoding = $console;"
         )
         try:
@@ -692,13 +699,20 @@ class WindowsHardwareAdapter(HardwareAdapter):
         return PowerInfo(source=PowerSource.UNKNOWN, availability=Availability.UNAVAILABLE)
 
     def _collect_thermal(self):
-        records = self._wmi("SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature")
+        # This ACPI class lives in root\\WMI, not the default root\\cimv2 namespace.
+        # Firmware may expose no thermal zones; in that case temperature stays null.
+        records = self._wmi(
+            "SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature",
+            namespace="root\\wmi",
+        )
         zones = []
         for i, rec in enumerate(records):
             temp = rec.get("CurrentTemperature")
             celsius = None
             if isinstance(temp, (int, float)):
-                celsius = (temp / 10.0) - 273.15
+                candidate = (float(temp) / 10.0) - 273.15
+                if -40.0 <= candidate <= 150.0:
+                    celsius = round(candidate, 2)
             zones.append(ThermalZone(
                 id=f"thermal-{i}",
                 temperature_celsius=celsius,
