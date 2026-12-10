@@ -68,3 +68,36 @@ driver information are distinct from a graphics API renderer; renderer selection
 belongs to the graphics application/runtime and is not inferred from the GPU
 model. Some metrics remain unavailable where Windows/Linux do not expose a
 consistent unprivileged source.
+
+
+### Disk throughput semantics and validation
+
+The resource snapshot fields `disk_read_bytes_per_sec` and
+`disk_write_bytes_per_sec` are aggregate host disk rates in bytes per
+second. On Linux they are calculated from `/proc/diskstats` cumulative
+sector counters (512 bytes per sector) using a monotonic elapsed-time
+interval. The first sample is a baseline and therefore reports `null`.
+Partitions and common virtual/stacked devices are excluded to reduce
+counting the same I/O through both a logical layer and its backing device.
+On Windows the adapter uses the formatted
+`Win32_PerfFormattedData_PerfDisk_PhysicalDisk` WMI provider and sums
+individual physical-disk instances, excluding its already-aggregated
+`_Total` row.
+
+The values are system-wide, not attributed to a process, drive letter,
+mount point, or individual file. A value of `0` means a valid source
+reported no throughput during the interval; `null` means no valid
+measurement was available (including the first Linux sample, provider
+failure, or an invalid/reset counter interval). The fields remain present
+in JSON so existing consumers retain the same schema.
+
+Run the deterministic cross-platform sampler and parser tests with:
+
+```powershell
+python -m unittest tests.test_metrics -v
+```
+
+On Windows, inspect at least two consecutive watch snapshots. Generate
+controlled disk activity between samples to check that rates rise above
+zero; idle samples may correctly report zero. WMI provider availability
+varies by Windows installation and performance-counter configuration.
