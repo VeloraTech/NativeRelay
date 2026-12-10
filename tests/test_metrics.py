@@ -62,7 +62,7 @@ class LinuxDiskstatsParserTests(unittest.TestCase):
         )
 
     def test_malformed_rows_are_ignored(self):
-        self.assertEqual(parse_linux_diskstats("not a diskstats row"), (0, 0))
+        self.assertEqual(parse_linux_diskstats("not a diskstats row"), (None, None))
 
 
 if __name__ == "__main__":
