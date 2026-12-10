@@ -374,7 +374,7 @@ class WindowsHardwareAdapter(HardwareAdapter):
         on the WMI provider being healthy. WMI is retained as a fallback for
         systems where the native registry identity is incomplete.
         """
-        processor_key = r"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0"
+        processor_key = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"
         brand = self._registry_value(
             winreg.HKEY_LOCAL_MACHINE, processor_key, "ProcessorNameString"
         ) or platform.processor()
