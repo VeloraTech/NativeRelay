@@ -95,6 +95,13 @@ class LinuxHardwareAdapter(HardwareAdapter):
         cpu_usage = self._collect_cpu_usage()
         disk_read, disk_write = self._collect_disk_io()
         network_recv, network_sent = self._collect_network_io()
+        thermal = self._collect_thermal()
+        temperature = max(
+            (zone.temperature_celsius for zone in thermal
+             if zone.temperature_celsius is not None
+             and zone.availability == Availability.AVAILABLE),
+            default=None,
+        )
         memory_used = (memory.total_bytes - memory.available_bytes
                        if memory.available_bytes is not None and memory.total_bytes >= memory.available_bytes
                        else None)
@@ -105,7 +112,7 @@ class LinuxHardwareAdapter(HardwareAdapter):
             if any(value is not None for value in (
                 cpu_usage, memory_used, memory.usage_percent,
                 battery_charge, battery_charging, disk_read, disk_write,
-                network_recv, network_sent,
+                network_recv, network_sent, temperature,
             ))
             else Availability.UNAVAILABLE
         )
@@ -119,7 +126,7 @@ class LinuxHardwareAdapter(HardwareAdapter):
             network_recv_bytes_per_sec=network_recv,
             battery_charge_percent=battery_charge,
             battery_charging=battery_charging,
-            temperature_celsius=None,
+            temperature_celsius=temperature,
             availability=snapshot_availability,
         )
 
