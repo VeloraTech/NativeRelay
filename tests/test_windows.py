@@ -113,6 +113,23 @@ class WindowsNativeHardwareApiTests(unittest.TestCase):
             self.assertTrue(gpu.model)
             self.assertIsNotNone(gpu.availability)
 
+    def test_native_ip_helper_row_matches_windows_sdk_layout(self):
+        from nativerelay.hardware.platform.windows import _MIB_IF_ROW2
+
+        field_names = [name for name, *_ in _MIB_IF_ROW2._fields_]
+        status_fields = field_names[
+            field_names.index("InterfaceAndOperStatusFlags"):
+            field_names.index("XmitLinkSpeed")
+        ]
+        self.assertEqual(status_fields, [
+            "InterfaceAndOperStatusFlags",
+            "OperStatus",
+            "AdminStatus",
+            "MediaConnectState",
+            "NetworkGuid",
+            "ConnectionType",
+        ])
+
     def test_native_ip_helper_network_counter_path(self):
         first = self.adapter._collect_network_io()
         time.sleep(0.15)
