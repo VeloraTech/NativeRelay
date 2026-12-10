@@ -143,12 +143,15 @@ class LinuxHardwareAdapter(HardwareAdapter):
             return None, None
         partitions = set()
         try:
-            for name in os.listdir("/sys/class/block"):
-                marker = os.path.join("/sys/class/block", name, "partition")
-                if self._read_first_line(marker) is not None:
-                    partitions.add(name)
+            block_devices = os.listdir("/sys/class/block")
         except OSError:
-            pass
+            # Without sysfs partition metadata, summing diskstats could count
+            # both a whole disk and its partitions. Prefer null to bad totals.
+            return None, None
+        for name in block_devices:
+            marker = os.path.join("/sys/class/block", name, "partition")
+            if self._read_first_line(marker) is not None:
+                partitions.add(name)
         read_bytes, write_bytes = parse_linux_diskstats(content, partitions)
         return self._disk_sampler.sample(read_bytes, write_bytes)
 
