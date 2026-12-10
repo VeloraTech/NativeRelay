@@ -11,7 +11,8 @@ import os
 import platform
 import subprocess
 from ctypes import util
-from ...metrics import CpuUsageSampler, DiskIoSampler, parse_linux_diskstats
+from ...metrics import (CpuUsageSampler, DiskIoSampler, NetworkIoSampler,
+                        parse_linux_diskstats, parse_linux_network_dev)
 
 from ..models import (
     Availability,
@@ -61,6 +62,7 @@ class LinuxHardwareAdapter(HardwareAdapter):
     def __init__(self):
         self._cpu_sampler = CpuUsageSampler()
         self._disk_sampler = DiskIoSampler()
+        self._network_sampler = NetworkIoSampler()
 
     def get_hardware_profile(self) -> HardwareProfile:
         os_info = self._collect_os()
@@ -91,6 +93,7 @@ class LinuxHardwareAdapter(HardwareAdapter):
         power = self._collect_power()
         cpu_usage = self._collect_cpu_usage()
         disk_read, disk_write = self._collect_disk_io()
+        network_recv, network_sent = self._collect_network_io()
         memory_used = (memory.total_bytes - memory.available_bytes
                        if memory.available_bytes is not None and memory.total_bytes >= memory.available_bytes
                        else None)
@@ -101,6 +104,7 @@ class LinuxHardwareAdapter(HardwareAdapter):
             if any(value is not None for value in (
                 cpu_usage, memory_used, memory.usage_percent,
                 battery_charge, battery_charging, disk_read, disk_write,
+                network_recv, network_sent,
             ))
             else Availability.UNAVAILABLE
         )
@@ -110,8 +114,8 @@ class LinuxHardwareAdapter(HardwareAdapter):
             memory_usage_percent=memory.usage_percent,
             disk_read_bytes_per_sec=disk_read,
             disk_write_bytes_per_sec=disk_write,
-            network_sent_bytes_per_sec=None,
-            network_recv_bytes_per_sec=None,
+            network_sent_bytes_per_sec=network_sent,
+            network_recv_bytes_per_sec=network_recv,
             battery_charge_percent=battery_charge,
             battery_charging=battery_charging,
             temperature_celsius=None,
@@ -156,6 +160,15 @@ class LinuxHardwareAdapter(HardwareAdapter):
                 partitions.add(name)
         read_bytes, write_bytes = parse_linux_diskstats(content, partitions)
         return self._disk_sampler.sample(read_bytes, write_bytes)
+
+    def _collect_network_io(self):
+        """Return aggregate non-loopback network throughput in bytes/second."""
+        content = self._read_file("/proc/net/dev")
+        if content is None:
+            self._network_sampler.reset()
+            return None, None
+        received, sent = parse_linux_network_dev(content)
+        return self._network_sampler.sample(received, sent)
 
     def _metadata(self):
         from ..models import CollectionMetadata
