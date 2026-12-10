@@ -1,6 +1,9 @@
 import unittest
 
-from nativerelay.metrics import (\n    CpuUsageSampler, DiskIoSampler, parse_linux_diskstats,\n    sum_windows_physical_disk_rates,\n)
+from nativerelay.metrics import (
+    CpuUsageSampler, DiskIoSampler, parse_linux_diskstats,
+    sum_windows_physical_disk_rates,
+)
 
 
 class CpuUsageSamplerTests(unittest.TestCase):
