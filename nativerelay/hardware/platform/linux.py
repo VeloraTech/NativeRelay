@@ -282,23 +282,96 @@ class LinuxHardwareAdapter(HardwareAdapter):
         )
 
     def _collect_gpus(self):
-        records = self._lspci()
+        """Read PCI display-controller identity from kernel sysfs first."""
         devices = []
+        pci_root = "/sys/bus/pci/devices"
+        try:
+            entries = os.listdir(pci_root)
+        except OSError:
+            entries = []
+
+        for entry in sorted(entries):
+            device_path = os.path.join(pci_root, entry)
+            class_code = self._read_first_line(os.path.join(device_path, "class")) or ""
+            if not class_code.lower().startswith("0x03"):
+                continue
+            vendor_id = (self._read_first_line(os.path.join(device_path, "vendor")) or "").lower()
+            device_id = (self._read_first_line(os.path.join(device_path, "device")) or "").lower()
+            vendor = self._map_pci_gpu_vendor(vendor_id)
+            model = self._pci_device_name(vendor_id, device_id)
+            if not model:
+                model = f"PCI display controller {device_id or 'unknown'}"
+            driver_version = self._read_first_line(
+                os.path.join(device_path, "driver", "module", "version")
+            )
+            devices.append(GpuDevice(
+                vendor=vendor,
+                model=model,
+                vram_bytes=None,
+                driver_version=driver_version,
+                availability=Availability.AVAILABLE,
+            ))
+
+        if devices:
+            return tuple(devices)
+
+        # Optional pciutils fallback can provide friendlier names on systems
+        # where kernel sysfs is restricted or unavailable.
+        records = self._lspci()
         for rec in records:
             class_code = rec.get("class", "")
             if "VGA compatible controller" not in class_code and "3D controller" not in class_code:
                 continue
-            model = rec.get("device", "unknown")
-            vendor_raw = rec.get("vendor", "").lower()
-            vendor = self._map_gpu_vendor(vendor_raw)
             devices.append(GpuDevice(
-                vendor=vendor,
-                model=model,
+                vendor=self._map_gpu_vendor(rec.get("vendor", "").lower()),
+                model=rec.get("device", "unknown"),
                 vram_bytes=None,
                 driver_version=None,
                 availability=Availability.AVAILABLE,
             ))
         return tuple(devices)
+
+    @staticmethod
+    def _map_pci_gpu_vendor(vendor_id: str) -> GpuVendor:
+        vendor_id = vendor_id.removeprefix("0x").lower()
+        return {
+            "10de": GpuVendor.NVIDIA,
+            "1002": GpuVendor.AMD,
+            "1022": GpuVendor.AMD,
+            "8086": GpuVendor.INTEL,
+            "106b": GpuVendor.APPLE,
+            "5143": GpuVendor.QUALCOMM,
+            "13b5": GpuVendor.ARM,
+        }.get(vendor_id, GpuVendor.UNKNOWN)
+
+    @staticmethod
+    def _pci_device_name(vendor_id: str, device_id: str) -> str | None:
+        """Resolve a friendly model from an optional system pci.ids database."""
+        vendor_id = vendor_id.removeprefix("0x").lower()
+        device_id = device_id.removeprefix("0x").lower()
+        if len(vendor_id) != 4 or len(device_id) != 4:
+            return None
+        for database in (
+            "/usr/share/misc/pci.ids",
+            "/usr/share/hwdata/pci.ids",
+            "/usr/share/pci.ids",
+        ):
+            active_vendor = False
+            try:
+                with open(database, "r", encoding="utf-8", errors="replace") as handle:
+                    for line in handle:
+                        if not line.strip() or line.startswith("#"):
+                            continue
+                        if not line[0].isspace():
+                            fields = line.split(None, 1)
+                            active_vendor = bool(fields and fields[0].lower() == vendor_id)
+                        elif active_vendor and line.startswith("\t") and not line.startswith("\t\t"):
+                            fields = line.strip().split(None, 1)
+                            if len(fields) == 2 and fields[0].lower() == device_id:
+                                return fields[1].strip()
+            except OSError:
+                continue
+        return None
 
     def _lspci(self):
         try:
@@ -477,8 +550,45 @@ class LinuxHardwareAdapter(HardwareAdapter):
         return tuple(devices)
 
     def _collect_displays(self):
-        # Linux display info is best-eest effort; no serials or usernames.
+        """Read connected DRM connectors from kernel sysfs before optional xrandr."""
         displays = []
+        drm_root = "/sys/class/drm"
+        try:
+            entries = os.listdir(drm_root)
+        except OSError:
+            entries = []
+        for entry in sorted(entries):
+            if not entry.startswith("card") or "-" not in entry:
+                continue
+            connector = os.path.join(drm_root, entry)
+            if self._read_first_line(os.path.join(connector, "status")) != "connected":
+                continue
+            modes = self._read_file(os.path.join(connector, "modes")) or ""
+            width = height = 0
+            for mode in modes.splitlines():
+                match = re.fullmatch(r"\s*(\d+)x(\d+)\s*", mode)
+                if match:
+                    width, height = int(match.group(1)), int(match.group(2))
+                    break
+            connector_name = entry.split("-", 1)[1]
+            dev_type = (
+                DisplayType.BUILTIN
+                if connector_name.startswith(("eDP", "LVDS", "DSI"))
+                else DisplayType.EXTERNAL
+            )
+            displays.append(DisplayInfo(
+                id=entry,
+                type=dev_type,
+                width_px=width,
+                height_px=height,
+                refresh_rate_hz=None,
+                availability=Availability.AVAILABLE,
+            ))
+        if displays:
+            return tuple(displays)
+
+        # xrandr is an optional userspace enrichment/fallback, not a runtime
+        # requirement for basic connector and mode discovery.
         try:
             result = subprocess.run(["xrandr", "--query"], capture_output=True, text=True, timeout=10)
         except (OSError, subprocess.SubprocessError):
