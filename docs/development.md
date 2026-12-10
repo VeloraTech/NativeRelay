@@ -53,9 +53,9 @@ python -m nativerelay.cli hardware --json
 python -m nativerelay.cli hardware --watch --json
 ```
 
-The first resource snapshot establishes a CPU-counter baseline, so its CPU
-utilization may be `null`; subsequent samples calculate utilization over the
-interval between calls. Redirect JSON output to a file when needed:
+The first resource snapshot establishes CPU and (on Linux) disk-counter
+baselines, so CPU utilization and Linux disk throughput may be `null`;
+subsequent samples calculate rates over the interval between calls. Redirect JSON output to a file when needed:
 
 ```powershell
 python -m nativerelay.cli hardware --json > hardware-profile.json
@@ -94,7 +94,7 @@ in JSON so existing consumers retain the same schema.
 Run the deterministic cross-platform sampler and parser tests with:
 
 ```powershell
-python -m unittest tests.test_metrics -v
+python -m unittest discover -s tests -p test_metrics.py -v
 ```
 
 On Windows, inspect at least two consecutive watch snapshots. Generate
