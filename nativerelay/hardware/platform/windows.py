@@ -12,7 +12,7 @@ import platform
 import subprocess
 import winreg
 from ...metrics import (
-    CpuUsageSampler, parse_windows_filesystem_disk_rates,
+    CpuUsageSampler, NetworkIoSampler, parse_windows_filesystem_disk_rates,
     sum_windows_physical_disk_rates,
 )
 from ctypes import wintypes
@@ -39,6 +39,7 @@ from .base import HardwareAdapter
 
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 user32 = ctypes.WinDLL("user32", use_last_error=True)
+iphlpapi = ctypes.WinDLL("iphlpapi", use_last_error=True)
 
 
 class _FILETIME(ctypes.Structure):
@@ -84,11 +85,66 @@ class _DISPLAY_DEVICEW(ctypes.Structure):
     ]
 
 
+class _MIB_IF_ROW2(ctypes.Structure):
+    """Windows IP Helper interface row (MIB_IF_ROW2)."""
+
+    _fields_ = [
+        ("InterfaceLuid", ctypes.c_ulonglong),
+        ("InterfaceIndex", wintypes.ULONG),
+        ("InterfaceGuid", ctypes.c_byte * 16),
+        ("Alias", wintypes.WCHAR * 257),
+        ("Description", wintypes.WCHAR * 257),
+        ("PhysicalAddressLength", wintypes.ULONG),
+        ("PhysicalAddress", ctypes.c_ubyte * 32),
+        ("PermanentPhysicalAddress", ctypes.c_ubyte * 32),
+        ("Mtu", wintypes.ULONG),
+        ("Type", wintypes.ULONG),
+        ("TunnelType", wintypes.ULONG),
+        ("MediaType", wintypes.ULONG),
+        ("PhysicalMediumType", wintypes.ULONG),
+        ("AccessType", wintypes.ULONG),
+        ("DirectionType", wintypes.ULONG),
+        ("InterfaceAndOperStatusFlags", ctypes.c_ubyte),
+        ("ConnectionType", wintypes.ULONG),
+        ("AdminStatus", wintypes.ULONG),
+        ("OperStatus", wintypes.ULONG),
+        ("OperStatusFlags", wintypes.ULONG),
+        ("XmitLinkSpeed", ctypes.c_ulonglong),
+        ("ReceiveLinkSpeed", ctypes.c_ulonglong),
+        ("InOctets", ctypes.c_ulonglong),
+        ("InUcastPkts", ctypes.c_ulonglong),
+        ("InNUcastPkts", ctypes.c_ulonglong),
+        ("InDiscards", ctypes.c_ulonglong),
+        ("InErrors", ctypes.c_ulonglong),
+        ("InUnknownProtos", ctypes.c_ulonglong),
+        ("InUcastOctets", ctypes.c_ulonglong),
+        ("InMulticastOctets", ctypes.c_ulonglong),
+        ("InBroadcastOctets", ctypes.c_ulonglong),
+        ("OutOctets", ctypes.c_ulonglong),
+        ("OutUcastPkts", ctypes.c_ulonglong),
+        ("OutNUcastPkts", ctypes.c_ulonglong),
+        ("OutDiscards", ctypes.c_ulonglong),
+        ("OutErrors", ctypes.c_ulonglong),
+        ("OutUcastOctets", ctypes.c_ulonglong),
+        ("OutMulticastOctets", ctypes.c_ulonglong),
+        ("OutBroadcastOctets", ctypes.c_ulonglong),
+        ("OutQLen", ctypes.c_ulonglong),
+    ]
+
+
+class _MIB_IF_TABLE2(ctypes.Structure):
+    _fields_ = [
+        ("NumEntries", wintypes.ULONG),
+        ("Table", _MIB_IF_ROW2 * 1),
+    ]
+
+
 class WindowsHardwareAdapter(HardwareAdapter):
     platform = "windows"
 
     def __init__(self):
         self._cpu_sampler = CpuUsageSampler()
+        self._network_sampler = NetworkIoSampler()
 
     def get_hardware_profile(self) -> HardwareProfile:
         os_info = self._collect_os()
@@ -119,6 +175,7 @@ class WindowsHardwareAdapter(HardwareAdapter):
         power = self._collect_power()
         cpu_usage = self._collect_cpu_usage()
         disk_read, disk_write = self._collect_disk_io()
+        network_recv, network_sent = self._collect_network_io()
         memory_used = (memory.total_bytes - memory.available_bytes
                        if memory.available_bytes is not None and memory.total_bytes >= memory.available_bytes
                        else None)
@@ -129,6 +186,7 @@ class WindowsHardwareAdapter(HardwareAdapter):
             if any(value is not None for value in (
                 cpu_usage, memory_used, memory.usage_percent,
                 battery_charge, battery_charging, disk_read, disk_write,
+                network_recv, network_sent,
             ))
             else Availability.UNAVAILABLE
         )
@@ -138,8 +196,8 @@ class WindowsHardwareAdapter(HardwareAdapter):
             memory_usage_percent=memory.usage_percent,
             disk_read_bytes_per_sec=disk_read,
             disk_write_bytes_per_sec=disk_write,
-            network_sent_bytes_per_sec=None,
-            network_recv_bytes_per_sec=None,
+            network_sent_bytes_per_sec=network_sent,
+            network_recv_bytes_per_sec=network_recv,
             battery_charge_percent=battery_charge,
             battery_charging=battery_charging,
             temperature_celsius=None,
@@ -188,6 +246,47 @@ class WindowsHardwareAdapter(HardwareAdapter):
             return None, None
         records = [data] if isinstance(data, dict) else data if isinstance(data, list) else []
         return parse_windows_filesystem_disk_rates(records)
+
+    def _collect_network_io(self):
+        """Read aggregate active-interface byte counters through Windows IP Helper."""
+        table = ctypes.POINTER(_MIB_IF_TABLE2)()
+        try:
+            result = iphlpapi.GetIfTable2(ctypes.byref(table))
+        except (AttributeError, OSError):
+            self._network_sampler.reset()
+            return None, None
+        if result != 0 or not table:
+            self._network_sampler.reset()
+            return None, None
+
+        received = 0
+        sent = 0
+        found = False
+        try:
+            rows = ctypes.cast(
+                ctypes.addressof(table.contents) + _MIB_IF_TABLE2.Table.offset,
+                ctypes.POINTER(_MIB_IF_ROW2),
+            )
+            for index in range(int(table.contents.NumEntries)):
+                row = rows[index]
+                # OperStatus 1 is IfOperStatusUp; type 24 is software loopback.
+                # Tunnel interfaces are excluded to avoid counting the same
+                # traffic again at a virtual tunnel layer.
+                if row.OperStatus != 1 or row.Type == 24 or row.TunnelType != 0:
+                    continue
+                received += int(row.InOctets)
+                sent += int(row.OutOctets)
+                found = True
+        finally:
+            try:
+                iphlpapi.FreeMibTable(table)
+            except (AttributeError, OSError):
+                pass
+
+        if not found:
+            self._network_sampler.reset()
+            return None, None
+        return self._network_sampler.sample(received, sent)
 
     # -- internal helpers --
 
