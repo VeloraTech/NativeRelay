@@ -368,25 +368,65 @@ class WindowsHardwareAdapter(HardwareAdapter):
                       availability=Availability.AVAILABLE)
 
     def _collect_cpu(self) -> CpuInfo:
-        records = self._wmi("SELECT Name, Manufacturer, NumberOfLogicalProcessors, NumberOfCores, MaxClockSpeed FROM Win32_Processor")
+        """Read processor identity from the Windows system registry first.
+
+        The registry values are populated by Windows itself and do not depend
+        on the WMI provider being healthy. WMI is retained as a fallback for
+        systems where the native registry identity is incomplete.
+        """
+        processor_key = r"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0"
+        brand = self._registry_value(
+            winreg.HKEY_LOCAL_MACHINE, processor_key, "ProcessorNameString"
+        ) or platform.processor()
+        vendor_raw = self._registry_value(
+            winreg.HKEY_LOCAL_MACHINE, processor_key, "VendorIdentifier"
+        ) or ""
+        max_mhz = self._registry_value(
+            winreg.HKEY_LOCAL_MACHINE, processor_key, "~MHz"
+        )
+        logical_count = os.cpu_count() or 1
+
+        if brand:
+            return CpuInfo(
+                vendor=self._map_cpu_vendor(str(vendor_raw)),
+                brand=str(brand).strip(),
+                logical_count=logical_count,
+                # Physical core topology is not inferred from logical count.
+                # Keep it unknown rather than requiring WMI for this field.
+                physical_count=None,
+                max_frequency_mhz=(
+                    float(max_mhz) if isinstance(max_mhz, (int, float)) and max_mhz > 0
+                    else None
+                ),
+                availability=Availability.AVAILABLE,
+            )
+
+        # Optional OS management fallback for incomplete registry data.
+        records = self._wmi(
+            "SELECT Name, Manufacturer, NumberOfLogicalProcessors, NumberOfCores, MaxClockSpeed "
+            "FROM Win32_Processor"
+        )
         if records:
             rec = records[0]
             brand = rec.get("Name") or "unknown"
-            vendor_raw = (rec.get("Manufacturer") or "").lower()
-            vendor = self._map_cpu_vendor(vendor_raw)
+            vendor = self._map_cpu_vendor((rec.get("Manufacturer") or "").lower())
             logical = rec.get("NumberOfLogicalProcessors")
             physical = rec.get("NumberOfCores")
-            max_mhz = rec.get("MaxClockSpeed")
+            max_frequency = rec.get("MaxClockSpeed")
             return CpuInfo(
                 vendor=vendor,
                 brand=brand,
-                logical_count=int(logical) if isinstance(logical, (int, float)) else 1,
+                logical_count=int(logical) if isinstance(logical, (int, float)) else logical_count,
                 physical_count=int(physical) if isinstance(physical, (int, float)) else None,
-                max_frequency_mhz=float(max_mhz) if isinstance(max_mhz, (int, float)) else None,
+                max_frequency_mhz=float(max_frequency) if isinstance(max_frequency, (int, float)) else None,
                 availability=Availability.AVAILABLE,
             )
-        return CpuInfo(vendor=CpuVendor.UNKNOWN, brand=platform.processor() or "unknown",
-                       logical_count=1, availability=Availability.UNAVAILABLE)
+        return CpuInfo(
+            vendor=self._map_cpu_vendor(str(vendor_raw)),
+            brand=str(brand or "unknown"),
+            logical_count=logical_count,
+            availability=Availability.UNAVAILABLE,
+        )
 
     @staticmethod
     def _map_cpu_vendor(raw: str) -> CpuVendor:
