@@ -11,6 +11,7 @@ import os
 import platform
 import subprocess
 from ctypes import util
+from ...metrics import CpuUsageSampler
 
 from ..models import (
     Availability,
@@ -57,6 +58,9 @@ class _SYSINFO(ctypes.Structure):
 class LinuxHardwareAdapter(HardwareAdapter):
     platform = "linux"
 
+    def __init__(self):
+        self._cpu_sampler = CpuUsageSampler()
+
     def get_hardware_profile(self) -> HardwareProfile:
         os_info = self._collect_os()
         cpu = self._collect_cpu()
@@ -84,19 +88,51 @@ class LinuxHardwareAdapter(HardwareAdapter):
 
         memory = self._collect_memory()
         power = self._collect_power()
+        cpu_usage = self._collect_cpu_usage()
+        memory_used = (memory.total_bytes - memory.available_bytes
+                       if memory.available_bytes is not None and memory.total_bytes >= memory.available_bytes
+                       else None)
+        battery_charge = power.battery.charge_percent if power and power.battery else None
+        battery_charging = power.battery.charging if power and power.battery else None
+        snapshot_availability = (
+            Availability.AVAILABLE
+            if any(value is not None for value in (
+                cpu_usage, memory_used, memory.usage_percent,
+                battery_charge, battery_charging,
+            ))
+            else Availability.UNAVAILABLE
+        )
         return ResourceSnapshot(
-            cpu_usage_percent=None,
-            memory_usage_bytes=memory.available_bytes,
+            cpu_usage_percent=cpu_usage,
+            memory_usage_bytes=memory_used,
             memory_usage_percent=memory.usage_percent,
             disk_read_bytes_per_sec=None,
             disk_write_bytes_per_sec=None,
             network_sent_bytes_per_sec=None,
             network_recv_bytes_per_sec=None,
-            battery_charge_percent=power.battery.charge_percent if power and power.battery else None,
-            battery_charging=power.battery.charging if power and power.battery else None,
+            battery_charge_percent=battery_charge,
+            battery_charging=battery_charging,
             temperature_celsius=None,
-            availability=power.availability,
+            availability=snapshot_availability,
         )
+
+    def _collect_cpu_usage(self):
+        """Sample aggregate CPU utilization from Linux cumulative CPU counters."""
+        line = self._read_first_line("/proc/stat")
+        if not line:
+            return None
+        fields = line.split()
+        if not fields or fields[0] != "cpu" or len(fields) < 5:
+            return None
+        try:
+            counters = [int(value) for value in fields[1:]]
+        except ValueError:
+            return None
+        # Linux guest/guest_nice counters are already included in user/nice.
+        # Count the first eight aggregate fields to avoid double-counting them.
+        total = sum(counters[:8])
+        idle = counters[3] + (counters[4] if len(counters) > 4 else 0)
+        return self._cpu_sampler.sample(total, idle)
 
     def _metadata(self):
         from ..models import CollectionMetadata
