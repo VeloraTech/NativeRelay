@@ -77,6 +77,7 @@ def parse_linux_diskstats(content: str, partitions=()) -> tuple[int, int]:
     partition_names = set(partitions)
     read_sectors = 0
     write_sectors = 0
+    valid_devices = 0
     excluded_prefixes = ("loop", "ram", "dm-", "md", "zram", "fd", "sr")
     for line in content.splitlines():
         fields = line.split()
@@ -88,6 +89,9 @@ def parse_linux_diskstats(content: str, partitions=()) -> tuple[int, int]:
         try:
             read_sectors += int(fields[5])
             write_sectors += int(fields[9])
+            valid_devices += 1
         except ValueError:
             continue
+    if not valid_devices:
+        return None, None
     return read_sectors * 512, write_sectors * 512
