@@ -53,12 +53,16 @@ baseline and returns `null`; later samples calculate counter deltas divided
 by elapsed monotonic time. Counter resets or invalid intervals return
 `null` and establish a new baseline.
 
-On Windows, NativeRelay reads the formatted
+On Windows, NativeRelay first reads the formatted
 `Win32_PerfFormattedData_PerfDisk_PhysicalDisk` WMI provider and sums
-per-device read/write byte rates. The provider's `_Total` instance is
-intentionally excluded because adding it to individual devices would count
-the same I/O twice. If the provider is unavailable or returns no valid device
-instances, both disk rates are `null`.
+per-device read/write byte rates, excluding its aggregate `_Total` row.
+If that provider is unavailable, it falls back to the
+`FileSystem Disk Activity(_Total)` performance counters. Windows supplies
+these fallback rates as formatted `CookedValue` samples; NativeRelay does
+not calculate a second delta from their cumulative raw values. The fallback
+represents host-wide filesystem read/write activity, not physical-device
+traffic, so its scope is intentionally documented as different. If neither
+source returns valid samples, both disk rates are `null`.
 
 These are host-level disk counters, not per-process or per-volume attribution.
 They may include operating-system, background, paging, and other process I/O.
