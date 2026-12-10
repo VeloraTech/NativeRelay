@@ -9,6 +9,7 @@ import ctypes
 import json
 import os
 import platform
+import re
 import subprocess
 from ctypes import util
 from ...metrics import (CpuUsageSampler, DiskIoSampler, NetworkIoSampler,
@@ -341,7 +342,7 @@ class LinuxHardwareAdapter(HardwareAdapter):
             "8086": GpuVendor.INTEL,
             "106b": GpuVendor.APPLE,
             "5143": GpuVendor.QUALCOMM,
-            "13b5": GpuVendor.ARM,
+            "13b5": GpuVendor.OTHER,
         }.get(vendor_id, GpuVendor.UNKNOWN)
 
     @staticmethod
