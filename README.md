@@ -85,6 +85,7 @@ The event contract does not require consumers to import a platform collector at 
 - [Hardware API](docs/hardware-contract.md)
 - [Hardware consumers](docs/hardware-consumers.md)
 - [Hardware support matrix](docs/hardware-support-matrix.md)
+- [Hardware validation evidence](docs/hardware-validation.md)
 - [Event model](docs/event-model.md)
 - [Linux support and limits](docs/linux-support.md)
 - [Platform support](docs/platform-support.md)
@@ -93,8 +94,18 @@ The event contract does not require consumers to import a platform collector at 
 - [Roadmap](ROADMAP.md)
 - [Design principles](docs/design-principles.md)
 
+## Hardware API verification
+
+The hardware API is implemented for Windows and Linux, with a macOS adapter
+whose field coverage remains platform-dependent. The maintainer has exercised
+hardware/resource snapshots on a physical Windows 10 machine: CPU, memory,
+battery, disk and network readings were observed working; temperature was
+unavailable on that device. See the [hardware support matrix](docs/hardware-support-matrix.md)
+and [validation evidence](docs/hardware-validation.md) for exact test scope.
+A CI pass is not presented as physical-device validation.
+
 ## Project status
 
-NativeRelay 0.4.0 is the stable release of the Linux and Windows collectors. Linux Phases 1–3 in the roadmap are marked complete. The privileged GitHub Actions workflow on Ubuntu 22.04 and 24.04 validates CN_PROC process lifecycle and fanotify open/modify attribution. Create/delete/rename handling is implemented for compatible fanotify modes, but the live Linux integration workflow does not validate those event types. Windows Phase 4 is a good-faith, best-effort implementation: live integration passed on Windows 10 using the Toolhelp process-polling fallback and on Windows Server 2022/2025 CI. WMI-backed process delivery and Windows 11 client behavior remain unverified. Windows file events have no process attribution, and file-open events are unsupported. Prerelease tags build and run tests without publishing to PyPI; stable `vX.Y.Z` tags publish to PyPI only after validation. Capabilities and coverage depend on OS facilities and permissions; use the runtime capability report and read the [platform support matrix](docs/platform-support.md). NativeRelay is best-effort observability, not complete audit coverage. See [the v0.4.0 release notes](RELEASE_NOTES_v0.4.0.md) for the stable release summary.
+NativeRelay 0.4.0 is the stable PyPI release of the Linux and Windows event collectors. The hardware API and resource snapshot work documented above is present on the repository's main development line but has not yet been published in a newer PyPI release. Linux Phases 1–3 in the roadmap are marked complete. The privileged GitHub Actions workflow on Ubuntu 22.04 and 24.04 validates CN_PROC process lifecycle and fanotify open/modify attribution. Create/delete/rename handling is implemented for compatible fanotify modes, but the live Linux integration workflow does not validate those event types. Windows Phase 4 is a good-faith, best-effort implementation: live integration passed on Windows 10 using the Toolhelp process-polling fallback and on Windows Server 2022/2025 CI. WMI-backed process delivery and Windows 11 client behavior remain unverified. Windows file events have no process attribution, and file-open events are unsupported. Prerelease tags build and run tests without publishing to PyPI; stable `vX.Y.Z` tags publish to PyPI only after validation. Capabilities and coverage depend on OS facilities and permissions; use the runtime capability report and read the [platform support matrix](docs/platform-support.md). NativeRelay is best-effort observability, not complete audit coverage. See [the v0.4.0 release notes](RELEASE_NOTES_v0.4.0.md) for the stable release summary.
 
 MIT licensed. No cloud service, account, network connection, or remote telemetry is required.

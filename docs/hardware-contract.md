@@ -3,7 +3,7 @@
 Contract ID: `nativerelay.hardware-profile`
 Version: `1.0.0`
 Provider: `NativeRelay`
-Status: implemented.
+Status: implemented in the repository; hardware API changes are not yet included in a newer PyPI release.
 
 ## Purpose
 
@@ -53,9 +53,19 @@ The resource snapshot is separate from the static profile. It is not a backgroun
 
 - `temperature_celsius` in a resource snapshot is the highest valid reading among the thermal zones exposed by the platform adapter. It is not guaranteed to be CPU package temperature.
 - Linux reads available zones from `/sys/class/thermal`.
-- Windows queries the ACPI thermal-zone provider in WMI namespace `root\WMI`. Firmware may expose no usable zones, and Windows has no universal built-in API for reading every CPU/GPU die sensor. A missing reading remains `null`.
+- Windows first queries the native PDH `Thermal Zone Information(*)\Temperature` performance counter, then optionally falls back to the ACPI thermal-zone provider in WMI namespace `root\WMI`. Firmware may expose no usable zones, and Windows has no universal built-in API for reading every CPU/GPU die sensor. A missing reading remains `null`.
 - macOS temperature collection is currently unsupported by this adapter.
 - NativeRelay does not infer temperatures from fan speed, load, or other unrelated metrics.
+
+## Schema versioning
+
+Every `ResourceSnapshot` includes `schema_version`. It versions the JSON structure of the resource snapshot, independently of the package release and the hardware-profile contract version.
+
+- The current resource snapshot schema is version `1`.
+- Additive optional fields that preserve existing field meaning, units and types may be added without changing schema version 1.
+- Removing or renaming fields, changing a field's type or unit, or changing its meaning incompatibly requires a schema-version increment.
+- Consumers should branch on `schema_version` when they need to support multiple incompatible snapshot shapes.
+- The public hardware-profile contract version (`1.0.0`) versions the broader profile contract; it is not a substitute for the resource snapshot schema version.
 
 ## Data semantics
 
@@ -77,11 +87,11 @@ The resource snapshot is separate from the static profile. It is not a backgroun
 
 | Platform | Adapter | Primary sources |
 |---|---|---|
-| Windows | `nativerelay.hardware.platform.windows` | Win32 APIs, registry, IP Helper, PDH, ACPI WMI where exposed |
+| Windows | `nativerelay.hardware.platform.windows` | Win32 APIs, registry, IP Helper, PDH thermal/disk counters, optional ACPI WMI fallback/enrichment |
 | Linux | `nativerelay.hardware.platform.linux` | `/proc`, `/sys`, optional system utilities for enrichment |
 | macOS | `nativerelay.hardware.platform.darwin` | sysctl and system_profiler; thermal readings unsupported |
 
-See [the hardware support matrix](hardware-support-matrix.md) for field-level limitations.
+See [the hardware support matrix](hardware-support-matrix.md) for field-level limitations and [hardware validation evidence](hardware-validation.md) for what has actually been tested.
 
 ## Schema and tests
 

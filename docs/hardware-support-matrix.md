@@ -1,22 +1,47 @@
 # NativeRelay Hardware Support Matrix
 
-Contract: `nativerelay.hardware-profile` v1.0.0
+Hardware contract: `nativerelay.hardware-profile` v1.0.0  
+Resource snapshot schema: `schema_version: 1`
 
-## Field support by platform
+This matrix separates implementation from verification. A passing unit test or hosted CI run proves the tested code path on that runner; it does not prove that every laptop exposes the same sensors or firmware interfaces.
 
-| Field | Windows | Linux | macOS | Notes |
+## Platform verification summary
+
+| Platform | Hardware API implementation | Automated verification | Physical-device verification |
+|---|---|---|---|
+| Windows 10 | Implemented; standard-library Python and native Windows APIs are primary | Hardware tests in Windows CI; optional sensor tests skip when the runner exposes no sensor | **Maintainer-tested on Windows 10** using the hardware CLI and consecutive resource snapshots. CPU, memory, battery, disk throughput and network throughput were observed working. Temperature remained unavailable on that machine. |
+| Windows 11 | Same Windows adapter | Windows Server CI is not Windows 11 client validation | Not yet independently verified on a Windows 11 client |
+| Linux | Implemented using `/proc`, `/sys`, and native interfaces | Linux CI on Ubuntu 22.04 and 24.04; deterministic hardware and sampler tests | No separate physical Linux device validation recorded |
+| macOS | Adapter exists; some fields are unavailable or best-effort | No current macOS hardware CI evidence recorded | Not yet physically verified |
+
+## Field support and evidence
+
+| Hardware / metric | Windows | Linux | macOS | Verification notes |
 |---|---|---|---|---|
-| OS name/version/architecture | Available | Available | Available | |
-| CPU vendor/brand/count | Available | Available | Available | Frequency may be unavailable |
-| Memory total/available/usage | Available | Available | Available | |
-| GPU vendor/model | Available | Available | Available | Adapter enumeration is best-effort |
-| GPU VRAM/driver | Partial | Partial | Partial | Depends on platform/driver metadata |
-| Power source and AC state | Available | Available | Available | |
-| Battery present/charging/percent | Available | Available | Available | Desktop systems may report not applicable |
-| Thermal zones in static profile | Partial | Best effort | Unsupported | Windows depends on firmware exposing ACPI thermal zones through `root\\WMI`; Linux depends on thermal sysfs sensors |
-| Resource snapshot temperature | Partial | Best effort | Unsupported | Highest valid exposed thermal-zone reading; not guaranteed CPU/GPU die temperature |
-| Storage device/type/size/model | Partial | Best effort | Best effort | Device naming/type details vary |
-| Displays and resolution | Available | Best effort | Available | Linux display detail may depend on session/display server |
+| OS identity and architecture | Implemented | Implemented | Implemented | Automated adapter coverage; physical coverage follows platform summary |
+| CPU identity and topology | Native registry + processor topology API | `/proc` and `/sys` | `sysctl` | Windows 10 profile exercised; Windows native API tests run in CI |
+| CPU utilization | Native `GetSystemTimes` sampler | `/proc/stat` sampler | Best effort / unavailable where not exposed | Windows 10 resource snapshots confirmed; Linux sampler tests |
+| Memory total / available / usage | `GlobalMemoryStatusEx` | `/proc/meminfo` | Native system information | Windows 10 snapshots confirmed |
+| GPU adapter identity | `EnumDisplayDevicesW`; WMI enrichment only if needed | PCI sysfs; optional `pci.ids` / `lspci` enrichment | System profiler | Windows CI adapter test; not a GPU utilization or rendering benchmark |
+| GPU VRAM / driver | Partial; provider/driver-dependent | Partial; driver-dependent | Partial | Missing metadata remains unavailable |
+| Power and battery | `GetSystemPowerStatus` | Native power-supply sysfs | Native power APIs | Windows 10 battery/charging snapshots confirmed |
+| Disk throughput | Native PDH filesystem counters; optional WMI physical-disk fallback | `/proc/diskstats` | Not yet verified | Windows 10 read/write rates confirmed over consecutive snapshots |
+| Network throughput | Native IP Helper `GetIfTable2` | `/proc/net/dev` | Not yet verified | Windows 10 receive/send rates confirmed after the IP Helper layout fix |
+| Thermal-zone temperature | Native PDH `Thermal Zone Information(*)\Temperature`; ACPI WMI fallback | `/sys/class/thermal` | Unsupported in current adapter | Conditional on firmware/driver exposing a thermal zone; Windows 10 test machine returned no usable reading |
+| Storage inventory | WMI provider | `/sys` and device metadata | Best effort | Provider and device naming vary |
+| Display identity / resolution | `EnumDisplayDevicesW` and display APIs | DRM sysfs; optional `xrandr` enrichment | Native display information | Windows adapter test; Linux depends on driver/session |
+
+## Windows temperature collection
+
+Windows temperature collection now uses a native-first sequence:
+
+1. **PDH performance counters:** query the Windows `Thermal Zone Information(*)\Temperature` counter through the Performance Data Helper API. This does not require a WMI query.
+2. **ACPI WMI fallback:** query `MSAcpi_ThermalZoneTemperature` in `root\WMI` only when the PDH source yields no usable zones.
+3. **Unavailable:** if neither source provides a valid reading, report no temperature. Never substitute zero, estimate from CPU load, or label a chassis/board zone as CPU-package temperature.
+
+This is not a universal CPU/GPU die-temperature API. The counter represents thermal zones Windows knows about. Firmware and drivers determine whether those zones exist and what they represent. Some systems expose no zones; others expose motherboard or chassis temperatures rather than CPU package temperature. Vendor-specific CPU/GPU sensors may require vendor APIs or kernel drivers and are not silently installed or loaded by NativeRelay.
+
+A missing temperature on a Windows host is therefore a real capability limitation, not proof that the computer has no physical temperature sensors.
 
 ## Availability states
 
@@ -28,14 +53,11 @@ Contract: `nativerelay.hardware-profile` v1.0.0
 - `estimated` — value is an estimate, not a direct measurement
 - `error` — collection encountered an error
 
-## Temperature limitations
+## Verification rules
 
-Windows' ACPI thermal-zone provider is firmware-dependent. Many laptops expose no usable zone through `MSAcpi_ThermalZoneTemperature`; some expose a motherboard or chassis zone rather than a CPU package sensor. NativeRelay queries the correct WMI namespace (`root\\WMI`) and reports only valid readings. It does not fabricate a CPU temperature when firmware does not provide one.
-
-Linux reads thermal-zone values from `/sys/class/thermal`. The available zones and their labels depend on kernel drivers and hardware. A headless or unsupported device may expose none.
-
-macOS temperature collection is not implemented in the current adapter.
-
-## Privileges
-
-Ordinary hardware fields do not require administrator privileges. Some device details may be hidden by platform policy or driver/provider availability; those fields remain unavailable rather than failing the entire profile.
+- **Implemented** means the code path exists.
+- **Automated-tested** means a named unit, integration, or CI test exercised the code path.
+- **CI-tested** must identify the runner OS/version; Windows Server is not evidence of Windows 10/11 client behavior.
+- **Physical-device-tested** means the collector was run on a real device and its observed output was checked.
+- A test that skips because a sensor/provider is absent is not a successful sensor-reading test. Record the skip and the missing capability.
+- Update this matrix whenever implementation, test coverage, or physical validation changes.
