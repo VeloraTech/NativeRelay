@@ -86,6 +86,23 @@ File activity is not attributed to the process that caused it: PID 0 is the expl
 
 ---
 
+## Hardware API support and verification
+
+The hardware profile/resource snapshot API has its own platform support
+matrix and evidence record. Do not infer hardware sensor support from the
+event collector status above.
+
+- [Hardware support matrix](hardware-support-matrix.md) records implementation,
+  automated coverage, and platform-specific sensor limitations.
+- [Hardware validation evidence](hardware-validation.md) records the
+  Windows 10 physical-device checks and hosted CI coverage.
+
+Windows 10 hardware snapshots have been exercised on a physical device.
+CPU, memory, battery, disk and network measurements were observed working;
+temperature was not available on that device. Windows Server CI and Linux
+Ubuntu CI are automated regression coverage, not substitutes for physical
+Windows 10/11 or Linux device validation.
+
 ## Governance
 
 - **Update this matrix** whenever a capability changes status (implementation, test, verification, limitation discovered).
