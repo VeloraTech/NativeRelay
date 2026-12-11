@@ -64,10 +64,19 @@ class _PDH_FMT_COUNTERVALUE(ctypes.Structure):
     ]
 
 
-class _PDH_FMT_COUNTERVALUE_ITEM_W(ctypes.Structure):
+class _PDH_COUNTER_INFO_HEADER_W(ctypes.Structure):
+    """Prefix of PDH_COUNTER_INFO_W through its localized full counter path."""
+
     _fields_ = [
-        ("szName", wintypes.LPWSTR),
-        ("FmtValue", _PDH_FMT_COUNTERVALUE),
+        ("dwLength", wintypes.DWORD),
+        ("dwType", wintypes.DWORD),
+        ("CVersion", wintypes.DWORD),
+        ("CStatus", wintypes.DWORD),
+        ("lScale", wintypes.LONG),
+        ("lDefaultScale", wintypes.LONG),
+        ("dwUserData", ctypes.c_size_t),
+        ("dwQueryUserData", ctypes.c_size_t),
+        ("szFullPath", wintypes.LPWSTR),
     ]
 
 
@@ -92,11 +101,21 @@ pdh.PdhGetFormattedCounterValue.restype = wintypes.DWORD
 pdh.PdhCloseQuery.argtypes = [wintypes.HANDLE]
 pdh.PdhCloseQuery.restype = wintypes.DWORD
 
-pdh.PdhGetFormattedCounterArrayW.argtypes = [
-    wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
-    ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(_PDH_FMT_COUNTERVALUE_ITEM_W),
+pdh.PdhAddCounterW.argtypes = [
+    wintypes.HANDLE, wintypes.LPCWSTR, ctypes.c_size_t,
+    ctypes.POINTER(wintypes.HANDLE),
 ]
-pdh.PdhGetFormattedCounterArrayW.restype = wintypes.DWORD
+pdh.PdhAddCounterW.restype = wintypes.DWORD
+pdh.PdhGetCounterInfoW.argtypes = [
+    wintypes.HANDLE, wintypes.BOOL, ctypes.POINTER(wintypes.DWORD),
+    ctypes.POINTER(_PDH_COUNTER_INFO_HEADER_W),
+]
+pdh.PdhGetCounterInfoW.restype = wintypes.DWORD
+pdh.PdhExpandWildCardPathW.argtypes = [
+    wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPWSTR,
+    ctypes.POINTER(wintypes.DWORD), wintypes.DWORD,
+]
+pdh.PdhExpandWildCardPathW.restype = wintypes.DWORD
 
 PDH_MORE_DATA = 0x800007D2
 
@@ -182,20 +201,70 @@ class _WindowsThermalCounter:
 
     def __init__(self):
         self._query = wintypes.HANDLE()
-        self._counter = wintypes.HANDLE()
+        self._counters = []
         self.available = False
         try:
             status = pdh.PdhOpenQueryW(None, 0, ctypes.byref(self._query))
             if status != 0:
                 return
+            wildcard = wintypes.HANDLE()
             status = pdh.PdhAddEnglishCounterW(
-                self._query, self._PATH, 0, ctypes.byref(self._counter)
+                self._query, self._PATH, 0, ctypes.byref(wildcard)
             )
             if status != 0:
                 self.close()
                 return
-            self.available = True
-        except (AttributeError, OSError):
+
+            # PdhAddEnglishCounter localizes the path but does not expand
+            # wildcard instances. Retrieve that localized path, expand it,
+            # then register one concrete counter per exposed thermal zone.
+            info_size = wintypes.DWORD(0)
+            status = pdh.PdhGetCounterInfoW(
+                wildcard, False, ctypes.byref(info_size), None
+            )
+            if status != PDH_MORE_DATA or info_size.value <= 0:
+                self.close()
+                return
+            info_buffer = ctypes.create_string_buffer(info_size.value)
+            info = ctypes.cast(
+                info_buffer, ctypes.POINTER(_PDH_COUNTER_INFO_HEADER_W)
+            )
+            status = pdh.PdhGetCounterInfoW(
+                wildcard, False, ctypes.byref(info_size), info
+            )
+            if status != 0 or not info.contents.szFullPath:
+                self.close()
+                return
+            localized_path = ctypes.wstring_at(info.contents.szFullPath)
+
+            path_size = wintypes.DWORD(0)
+            status = pdh.PdhExpandWildCardPathW(
+                None, localized_path, None, ctypes.byref(path_size), 0
+            )
+            if status != PDH_MORE_DATA or path_size.value <= 0:
+                self.close()
+                return
+            paths_buffer = ctypes.create_unicode_buffer(path_size.value)
+            status = pdh.PdhExpandWildCardPathW(
+                None, localized_path, paths_buffer, ctypes.byref(path_size), 0
+            )
+            if status != 0:
+                self.close()
+                return
+
+            paths = [path for path in paths_buffer[:path_size.value].split(chr(0)) if path]
+            for path in paths:
+                counter = wintypes.HANDLE()
+                status = pdh.PdhAddCounterW(
+                    self._query, path, 0, ctypes.byref(counter)
+                )
+                if status == 0:
+                    instance = path.rsplit('(', 1)[-1].split(')', 1)[0]
+                    self._counters.append((instance, counter))
+            self.available = bool(self._counters)
+            if not self.available:
+                self.close()
+        except (AttributeError, OSError, TypeError, ValueError):
             self.close()
 
     def sample(self):
@@ -204,35 +273,22 @@ class _WindowsThermalCounter:
         try:
             if pdh.PdhCollectQueryData(self._query) != 0:
                 return ()
-            buffer_size = wintypes.DWORD(0)
-            item_count = wintypes.DWORD(0)
-            status = pdh.PdhGetFormattedCounterArrayW(
-                self._counter, PDH_FMT_DOUBLE, ctypes.byref(buffer_size),
-                ctypes.byref(item_count), None,
-            )
-            if status != PDH_MORE_DATA or buffer_size.value <= 0:
-                return ()
-            buffer = ctypes.create_string_buffer(buffer_size.value)
-            items = ctypes.cast(buffer, ctypes.POINTER(_PDH_FMT_COUNTERVALUE_ITEM_W))
-            status = pdh.PdhGetFormattedCounterArrayW(
-                self._counter, PDH_FMT_DOUBLE, ctypes.byref(buffer_size),
-                ctypes.byref(item_count), items,
-            )
-            if status != 0:
-                return ()
             zones = []
-            for index in range(item_count.value):
-                item = items[index]
-                if item.FmtValue.CStatus not in (
+            for name, counter in self._counters:
+                formatted = _PDH_FMT_COUNTERVALUE()
+                status = pdh.PdhGetFormattedCounterValue(
+                    counter, PDH_FMT_DOUBLE, None, ctypes.byref(formatted)
+                )
+                if status != 0 or formatted.CStatus not in (
                     PDH_CSTATUS_VALID_DATA, PDH_CSTATUS_NEW_DATA
                 ):
                     continue
-                celsius = float(item.FmtValue.value.double_value) - 273.15
+                celsius = float(formatted.value.double_value) - 273.15
                 if not (-40.0 <= celsius <= 150.0):
                     continue
-                name = item.szName or f"thermal-{index}"
                 zones.append(ThermalZone(
-                    id=str(name), temperature_celsius=round(celsius, 2),
+                    id=name or f"thermal-{len(zones)}",
+                    temperature_celsius=round(celsius, 2),
                     availability=Availability.AVAILABLE,
                 ))
             return tuple(zones)
@@ -241,13 +297,13 @@ class _WindowsThermalCounter:
 
     def close(self):
         self.available = False
+        self._counters.clear()
         if self._query:
             try:
                 pdh.PdhCloseQuery(self._query)
             except (AttributeError, OSError):
                 pass
             self._query = wintypes.HANDLE()
-        self._counter = wintypes.HANDLE()
 
 
 
