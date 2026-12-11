@@ -9,7 +9,7 @@ This matrix separates implementation from verification. A passing unit test or h
 
 | Platform | Hardware API implementation | Automated verification | Physical-device verification |
 |---|---|---|---|
-| Windows 10 | Implemented; standard-library Python and native Windows APIs are primary | Hardware tests in Windows CI; optional sensor tests skip when the runner exposes no sensor | **Maintainer-tested on Windows 10** using the hardware CLI and consecutive resource snapshots. CPU, memory, battery, disk throughput and network throughput were observed working. Temperature remained unavailable on that machine. |
+| Windows 10 | Implemented; standard-library Python and native Windows APIs are primary | Hardware tests in Windows CI; optional sensor tests skip when the runner exposes no sensor | **Maintainer-tested on Windows 10** using the hardware CLI and consecutive resource snapshots. CPU, memory, battery, disk throughput, network throughput and thermal-zone temperature were observed working. |
 | Windows 11 | Same Windows adapter | Windows Server CI is not Windows 11 client validation | Not yet independently verified on a Windows 11 client |
 | Linux | Implemented using `/proc`, `/sys`, and native interfaces | Linux CI on Ubuntu 22.04 and 24.04; deterministic hardware and sampler tests | No separate physical Linux device validation recorded |
 | macOS | Adapter exists; some fields are unavailable or best-effort | No current macOS hardware CI evidence recorded | Not yet physically verified |
@@ -27,7 +27,7 @@ This matrix separates implementation from verification. A passing unit test or h
 | Power and battery | `GetSystemPowerStatus` | Native power-supply sysfs | Native power APIs | Windows 10 battery/charging snapshots confirmed |
 | Disk throughput | Native PDH filesystem counters; optional WMI physical-disk fallback | `/proc/diskstats` | Not yet verified | Windows 10 read/write rates confirmed over consecutive snapshots |
 | Network throughput | Native IP Helper `GetIfTable2` | `/proc/net/dev` | Not yet verified | Windows 10 receive/send rates confirmed after the IP Helper layout fix |
-| Thermal-zone temperature | Native PDH `Thermal Zone Information(*)\Temperature`; ACPI WMI fallback | `/sys/class/thermal` | Unsupported in current adapter | Conditional on firmware/driver exposing a thermal zone; Windows 10 test machine returned no usable reading |
+| Thermal-zone temperature | Native PDH `Thermal Zone Information(*)\Temperature`; ACPI WMI fallback | `/sys/class/thermal` | Unsupported in current adapter | Conditional on firmware/driver exposing a thermal zone; native PDH thermal-zone reading confirmed on the maintainer's Windows 10 device after PR #18 |
 | Storage inventory | WMI provider | `/sys` and device metadata | Best effort | Provider and device naming vary |
 | Display identity / resolution | `EnumDisplayDevicesW` and display APIs | DRM sysfs; optional `xrandr` enrichment | Native display information | Windows adapter test; Linux depends on driver/session |
 
