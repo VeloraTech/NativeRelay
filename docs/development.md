@@ -89,8 +89,8 @@ ACPI thermal zones. Do not assume every WMI class or provider is present on
 every Windows installation.
 
 Windows temperature collection first reads the native PDH
-`Thermal Zone Information(*)\\Temperature` performance counter. It falls
-back to `MSAcpi_ThermalZoneTemperature` in `root\\WMI` only when PDH has no
+`Thermal Zone Information(*)\Temperature` performance counter. It falls
+back to `MSAcpi_ThermalZoneTemperature` in `root\WMI` only when PDH has no
 usable zones. Both sources depend on firmware/driver exposure; neither
 guarantees CPU-package or GPU-die temperature. A system with no exposed
 thermal zones correctly returns `null`. NativeRelay does not install a
