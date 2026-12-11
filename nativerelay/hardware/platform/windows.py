@@ -64,6 +64,13 @@ class _PDH_FMT_COUNTERVALUE(ctypes.Structure):
     ]
 
 
+class _PDH_FMT_COUNTERVALUE_ITEM_W(ctypes.Structure):
+    _fields_ = [
+        ("szName", wintypes.LPWSTR),
+        ("FmtValue", _PDH_FMT_COUNTERVALUE),
+    ]
+
+
 # Explicit signatures are important here: ctypes otherwise cannot convert
 # Python strings to the wide-character PDH API parameters.
 pdh.PdhOpenQueryW.argtypes = [
@@ -84,6 +91,14 @@ pdh.PdhGetFormattedCounterValue.argtypes = [
 pdh.PdhGetFormattedCounterValue.restype = wintypes.DWORD
 pdh.PdhCloseQuery.argtypes = [wintypes.HANDLE]
 pdh.PdhCloseQuery.restype = wintypes.DWORD
+
+pdh.PdhGetFormattedCounterArrayW.argtypes = [
+    wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
+    ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(_PDH_FMT_COUNTERVALUE_ITEM_W),
+]
+pdh.PdhGetFormattedCounterArrayW.restype = wintypes.DWORD
+
+PDH_MORE_DATA = 0x800007D2
 
 
 class _WindowsDiskCounter:
@@ -155,6 +170,84 @@ class _WindowsDiskCounter:
                 pass
             self._query = wintypes.HANDLE()
         self._counters.clear()
+
+class _WindowsThermalCounter:
+    """Read exposed Windows thermal zones through native PDH performance counters.
+
+    This path does not require WMI. It can still return no zones when firmware,
+    drivers, or Windows do not publish thermal-zone counters.
+    """
+
+    _PATH = r"\Thermal Zone Information(*)\Temperature"
+
+    def __init__(self):
+        self._query = wintypes.HANDLE()
+        self._counter = wintypes.HANDLE()
+        self.available = False
+        try:
+            status = pdh.PdhOpenQueryW(None, 0, ctypes.byref(self._query))
+            if status != 0:
+                return
+            status = pdh.PdhAddEnglishCounterW(
+                self._query, self._PATH, 0, ctypes.byref(self._counter)
+            )
+            if status != 0:
+                self.close()
+                return
+            self.available = True
+        except (AttributeError, OSError):
+            self.close()
+
+    def sample(self):
+        if not self.available:
+            return ()
+        try:
+            if pdh.PdhCollectQueryData(self._query) != 0:
+                return ()
+            buffer_size = wintypes.DWORD(0)
+            item_count = wintypes.DWORD(0)
+            status = pdh.PdhGetFormattedCounterArrayW(
+                self._counter, PDH_FMT_DOUBLE, ctypes.byref(buffer_size),
+                ctypes.byref(item_count), None,
+            )
+            if status != PDH_MORE_DATA or buffer_size.value <= 0:
+                return ()
+            buffer = ctypes.create_string_buffer(buffer_size.value)
+            items = ctypes.cast(buffer, ctypes.POINTER(_PDH_FMT_COUNTERVALUE_ITEM_W))
+            status = pdh.PdhGetFormattedCounterArrayW(
+                self._counter, PDH_FMT_DOUBLE, ctypes.byref(buffer_size),
+                ctypes.byref(item_count), items,
+            )
+            if status != 0:
+                return ()
+            zones = []
+            for index in range(item_count.value):
+                item = items[index]
+                if item.FmtValue.CStatus not in (
+                    PDH_CSTATUS_VALID_DATA, PDH_CSTATUS_NEW_DATA
+                ):
+                    continue
+                celsius = float(item.FmtValue.value.double_value) - 273.15
+                if not (-40.0 <= celsius <= 150.0):
+                    continue
+                name = item.szName or f"thermal-{index}"
+                zones.append(ThermalZone(
+                    id=str(name), temperature_celsius=round(celsius, 2),
+                    availability=Availability.AVAILABLE,
+                ))
+            return tuple(zones)
+        except (AttributeError, OSError, TypeError, ValueError, OverflowError):
+            return ()
+
+    def close(self):
+        self.available = False
+        if self._query:
+            try:
+                pdh.PdhCloseQuery(self._query)
+            except (AttributeError, OSError):
+                pass
+            self._query = wintypes.HANDLE()
+        self._counter = wintypes.HANDLE()
 
 
 
@@ -271,6 +364,7 @@ class WindowsHardwareAdapter(HardwareAdapter):
         self._cpu_sampler = CpuUsageSampler()
         self._network_sampler = NetworkIoSampler()
         self._disk_counter = _WindowsDiskCounter()
+        self._thermal_counter = _WindowsThermalCounter()
         self._thermal_cache = None
         self._thermal_cache_at = 0.0
 
@@ -701,7 +795,7 @@ class WindowsHardwareAdapter(HardwareAdapter):
         return PowerInfo(source=PowerSource.UNKNOWN, availability=Availability.UNAVAILABLE)
 
     def _collect_thermal_cached(self, refresh_seconds: float = 5.0):
-        """Cache the relatively expensive WMI sensor query during watch mode."""
+        """Cache native PDH/WMI thermal sensor reads during watch mode."""
         from time import monotonic
 
         now = monotonic()
@@ -713,13 +807,17 @@ class WindowsHardwareAdapter(HardwareAdapter):
         return self._thermal_cache
 
     def _collect_thermal(self):
-        # This ACPI class lives in root\\WMI, not the default root\\cimv2 namespace.
-        # Firmware may expose no thermal zones; in that case temperature stays null.
+        # Prefer Windows' native Thermal Zone Information performance counters.
+        # This path does not require WMI. ACPI WMI is an optional fallback only.
+        zones = self._thermal_counter.sample()
+        if zones:
+            return zones
+
         records = self._wmi(
             "SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature",
             namespace="root\\wmi",
         )
-        zones = []
+        fallback_zones = []
         for i, rec in enumerate(records):
             temp = rec.get("CurrentTemperature")
             celsius = None
@@ -727,12 +825,12 @@ class WindowsHardwareAdapter(HardwareAdapter):
                 candidate = (float(temp) / 10.0) - 273.15
                 if -40.0 <= candidate <= 150.0:
                     celsius = round(candidate, 2)
-            zones.append(ThermalZone(
-                id=f"thermal-{i}",
+            fallback_zones.append(ThermalZone(
+                id=f"acpi-thermal-{i}",
                 temperature_celsius=celsius,
                 availability=Availability.AVAILABLE if celsius is not None else Availability.UNAVAILABLE,
             ))
-        return tuple(zones)
+        return tuple(fallback_zones)
 
     def _collect_storage(self):
         records = self._wmi("SELECT Model, Size, MediaType FROM Win32_DiskDrive")
