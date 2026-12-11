@@ -57,6 +57,16 @@ The resource snapshot is separate from the static profile. It is not a backgroun
 - macOS temperature collection is currently unsupported by this adapter.
 - NativeRelay does not infer temperatures from fan speed, load, or other unrelated metrics.
 
+## Schema versioning
+
+Every `ResourceSnapshot` includes `schema_version`. It versions the JSON structure of the resource snapshot, independently of the package release and the hardware-profile contract version.
+
+- The current resource snapshot schema is version `1`.
+- Additive optional fields that preserve existing field meaning, units and types may be added without changing schema version 1.
+- Removing or renaming fields, changing a field's type or unit, or changing its meaning incompatibly requires a schema-version increment.
+- Consumers should branch on `schema_version` when they need to support multiple incompatible snapshot shapes.
+- The public hardware-profile contract version (`1.0.0`) versions the broader profile contract; it is not a substitute for the resource snapshot schema version.
+
 ## Data semantics
 
 - Units: bytes, bytes/second, MHz, Celsius, watts, mWh, mV and seconds where applicable.
@@ -81,7 +91,7 @@ The resource snapshot is separate from the static profile. It is not a backgroun
 | Linux | `nativerelay.hardware.platform.linux` | `/proc`, `/sys`, optional system utilities for enrichment |
 | macOS | `nativerelay.hardware.platform.darwin` | sysctl and system_profiler; thermal readings unsupported |
 
-See [the hardware support matrix](hardware-support-matrix.md) for field-level limitations.
+See [the hardware support matrix](hardware-support-matrix.md) for field-level limitations and [hardware validation evidence](hardware-validation.md) for what has actually been tested.
 
 ## Schema and tests
 
