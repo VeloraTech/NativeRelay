@@ -109,12 +109,29 @@ class WindowsNativeHardwareApiTests(unittest.TestCase):
         self.assertIsNotNone(physical)
         self.assertGreater(physical, 0)
 
-    def test_acpi_thermal_query_uses_root_wmi_namespace(self):
-        with patch.object(
-            self.adapter,
-            "_wmi",
-            return_value=[{"CurrentTemperature": 3182}],
-        ) as query:
+    def test_native_pdh_thermal_source_does_not_require_wmi(self):
+        zones = (ThermalZone(
+            id="CPU", temperature_celsius=51.25,
+            availability=Availability.AVAILABLE,
+        ),)
+        with (
+            patch.object(self.adapter._thermal_counter, "sample", return_value=zones),
+            patch.object(self.adapter, "_wmi") as query,
+        ):
+            collected = self.adapter._collect_thermal()
+
+        self.assertEqual(collected, zones)
+        query.assert_not_called()
+
+    def test_acpi_thermal_query_is_fallback_in_root_wmi_namespace(self):
+        with (
+            patch.object(self.adapter._thermal_counter, "sample", return_value=()),
+            patch.object(
+                self.adapter,
+                "_wmi",
+                return_value=[{"CurrentTemperature": 3182}],
+            ) as query,
+        ):
             zones = self.adapter._collect_thermal()
 
         query.assert_called_once_with(
@@ -123,6 +140,16 @@ class WindowsNativeHardwareApiTests(unittest.TestCase):
         )
         self.assertEqual(len(zones), 1)
         self.assertAlmostEqual(zones[0].temperature_celsius, 45.05, places=2)
+
+    def test_native_pdh_thermal_counter_when_windows_exposes_zones(self):
+        zones = self.adapter._thermal_counter.sample()
+        if not zones:
+            self.skipTest("Windows host exposes no readable thermal-zone PDH counters")
+        for zone in zones:
+            self.assertTrue(zone.id)
+            self.assertIsNotNone(zone.temperature_celsius)
+            self.assertGreaterEqual(zone.temperature_celsius, -40.0)
+            self.assertLessEqual(zone.temperature_celsius, 150.0)
 
     def test_resource_snapshot_uses_highest_available_thermal_zone(self):
         memory = SimpleNamespace(total_bytes=100, available_bytes=40, usage_percent=60.0)
