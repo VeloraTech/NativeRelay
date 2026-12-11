@@ -15,11 +15,11 @@ The NativeRelay hardware CLI was run on a physical Windows 10 laptop using conse
 | Battery charge and charging state | Values returned | Confirmed by maintainer |
 | Disk read/write throughput | Numeric rates returned; zero was observed when no activity was reported | Confirmed by maintainer |
 | Network receive/send throughput | Native IP Helper path returned rates after the initial sampling baseline | Confirmed by maintainer |
-| Temperature | `null` | Not validated as working; no usable thermal zone was exposed through the previous WMI-only implementation |
+| Temperature | Numeric thermal-zone reading returned by the native PDH collector after PR #18 | Confirmed by maintainer on Windows 10; value was not recorded in this evidence entry |
 
-The Windows 10 result validates the hardware/resource collection workflow and the listed measurements on that machine. It does **not** prove that every Windows 10 laptop exposes the same hardware fields, that all GPU/storage/display metadata is correct, or that temperature sensors are universally accessible.
+The Windows 10 result validates the hardware/resource collection workflow and the listed measurements on that machine, including a thermal-zone reading through native PDH. It does **not** prove that every Windows 10 laptop exposes the same hardware fields, that all GPU/storage/display metadata is correct, or that temperature sensors are universally accessible.
 
-The native PDH thermal-zone source was added after this physical test and has not yet been validated on the maintainer's Windows 10 device. The new Windows Server CI jobs also skipped the live PDH thermal read because those runners exposed no readable thermal-zone counters. The source-selection/fallback behavior is covered by mocked tests, but a real sensor read still requires a physical Windows host that exposes the counter.
+The native PDH thermal-zone source was subsequently validated on the maintainer's physical Windows 10 device: Windows exposed the thermal counter and NativeRelay returned a temperature reading. The Windows Server CI jobs still skipped the live PDH thermal read because those runners exposed no readable thermal-zone counters. This demonstrates why physical-device validation is recorded separately from hosted CI.
 
 ## Automated CI coverage
 
@@ -39,7 +39,7 @@ A skipped test is not a successful sensor-read validation. In particular, hosted
 - Windows 11 client hardware.
 - A separate physical Linux machine for the hardware profile/resource snapshot API.
 - macOS hardware collection.
-- Native PDH thermal-zone temperature on the maintainer's Windows 10 laptop.
+- Native PDH thermal-zone temperature on additional Windows 10/11 devices, to establish cross-device coverage.
 - CPU-package and GPU-die temperature on any platform as a guaranteed, cross-device metric.
 
 ## Reproducing the Windows check
