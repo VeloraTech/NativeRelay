@@ -3,7 +3,7 @@
 Contract ID: `nativerelay.hardware-profile`
 Version: `1.0.0`
 Provider: `NativeRelay`
-Status: implemented.
+Status: implemented in the repository; hardware API changes are not yet included in a newer PyPI release.
 
 ## Purpose
 
@@ -87,7 +87,7 @@ Every `ResourceSnapshot` includes `schema_version`. It versions the JSON structu
 
 | Platform | Adapter | Primary sources |
 |---|---|---|
-| Windows | `nativerelay.hardware.platform.windows` | Win32 APIs, registry, IP Helper, PDH, ACPI WMI where exposed |
+| Windows | `nativerelay.hardware.platform.windows` | Win32 APIs, registry, IP Helper, PDH thermal/disk counters, optional ACPI WMI fallback/enrichment |
 | Linux | `nativerelay.hardware.platform.linux` | `/proc`, `/sys`, optional system utilities for enrichment |
 | macOS | `nativerelay.hardware.platform.darwin` | sysctl and system_profiler; thermal readings unsupported |
 
