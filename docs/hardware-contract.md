@@ -53,7 +53,7 @@ The resource snapshot is separate from the static profile. It is not a backgroun
 
 - `temperature_celsius` in a resource snapshot is the highest valid reading among the thermal zones exposed by the platform adapter. It is not guaranteed to be CPU package temperature.
 - Linux reads available zones from `/sys/class/thermal`.
-- Windows queries the ACPI thermal-zone provider in WMI namespace `root\WMI`. Firmware may expose no usable zones, and Windows has no universal built-in API for reading every CPU/GPU die sensor. A missing reading remains `null`.
+- Windows first queries the native PDH `Thermal Zone Information(*)\\Temperature` performance counter, then optionally falls back to the ACPI thermal-zone provider in WMI namespace `root\\WMI`. Firmware may expose no usable zones, and Windows has no universal built-in API for reading every CPU/GPU die sensor. A missing reading remains `null`.
 - macOS temperature collection is currently unsupported by this adapter.
 - NativeRelay does not infer temperatures from fan speed, load, or other unrelated metrics.
 
