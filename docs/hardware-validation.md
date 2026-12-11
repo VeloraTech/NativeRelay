@@ -19,7 +19,7 @@ The NativeRelay hardware CLI was run on a physical Windows 10 laptop using conse
 
 The Windows 10 result validates the hardware/resource collection workflow and the listed measurements on that machine. It does **not** prove that every Windows 10 laptop exposes the same hardware fields, that all GPU/storage/display metadata is correct, or that temperature sensors are universally accessible.
 
-The native PDH thermal-zone source was added after this physical test and has not yet been validated on the maintainer's Windows 10 device. That requires a fresh local run after this change is merged.
+The native PDH thermal-zone source was added after this physical test and has not yet been validated on the maintainer's Windows 10 device. The new Windows Server CI jobs also skipped the live PDH thermal read because those runners exposed no readable thermal-zone counters. The source-selection/fallback behavior is covered by mocked tests, but a real sensor read still requires a physical Windows host that exposes the counter.
 
 ## Automated CI coverage
 
@@ -29,8 +29,8 @@ The hardware API changes in the merged implementation were exercised by the repo
 |---|---|---|
 | Ubuntu 22.04 | Hardware and platform test suite passed | Linux code paths and deterministic tests run on this hosted image |
 | Ubuntu 24.04 | Hardware and platform test suite passed | Linux code paths and deterministic tests run on this hosted image |
-| Windows Server 2022 | Hardware and platform test suite passed; some host-dependent sensor/counter tests skipped | Windows API declarations and available code paths are regression-tested on this server image |
-| Windows Server 2025 | Hardware and platform test suite passed; some host-dependent sensor/counter tests skipped | Windows API declarations and available code paths are regression-tested on this server image |
+| Windows Server 2022 | Hardware and platform test suite passed; PDH thermal-zone read test skipped because the runner exposed no readable thermal-zone counters | Windows API declarations and available code paths are regression-tested on this server image; no live thermal reading was verified |
+| Windows Server 2025 | Hardware and platform test suite passed; PDH thermal-zone read test skipped because the runner exposed no readable thermal-zone counters | Windows API declarations and available code paths are regression-tested on this server image; no live thermal reading was verified |
 
 A skipped test is not a successful sensor-read validation. In particular, hosted Windows Server runners do not necessarily expose physical thermal sensors or the same PDH counters as laptops.
 
