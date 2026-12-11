@@ -99,8 +99,7 @@ The event contract does not require consumers to import a platform collector at 
 The hardware API is implemented for Windows and Linux, with a macOS adapter
 whose field coverage remains platform-dependent. The maintainer has exercised
 hardware/resource snapshots on a physical Windows 10 machine: CPU, memory,
-battery, disk and network readings were observed working; temperature was
-unavailable on that device. See the [hardware support matrix](docs/hardware-support-matrix.md)
+battery, disk, network and thermal-zone temperature readings were observed working. See the [hardware support matrix](docs/hardware-support-matrix.md)
 and [validation evidence](docs/hardware-validation.md) for exact test scope.
 A CI pass is not presented as physical-device validation.
 
