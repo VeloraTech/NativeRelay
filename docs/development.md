@@ -53,12 +53,11 @@ python -m nativerelay.cli hardware --json
 python -m nativerelay.cli hardware --watch --json
 ```
 
-The first resource snapshot establishes the CPU and Linux disk-counter
+The first resource snapshot establishes CPU and Linux disk-counter
 baselines, so CPU utilization and Linux disk throughput may be `null`.
 Windows formatted disk counters provide interval rates directly when
-available; the filesystem fallback samples its formatted rates from
-PowerShell. Subsequent CPU/Linux samples calculate rates over the interval
-between calls. Redirect JSON output to a file when needed:
+available. The native PDH thermal-zone query is independent of WMI; ACPI
+WMI is only a fallback. Redirect JSON output to a file when needed:
 
 ```powershell
 python -m nativerelay.cli hardware --json > hardware-profile.json
@@ -82,12 +81,28 @@ consistent unprivileged source.
 ### Native-first collection policy
 
 Use OS-provided interfaces before optional packages or command-line tools.
-The Windows adapter now uses the processor registry, processor-topology API,
-display enumeration API, memory/power APIs, IP Helper, and PDH for its core
-CPU/GPU/display/resource fields. WMI remains an optional fallback or
-enrichment source for physical storage inventory, thermal zones, and fields
-not reliably exposed by the simpler Win32 APIs. Do not assume every WMI class
-or provider is present on every Windows installation.
+The Windows adapter uses the processor registry, processor-topology API,
+display enumeration API, memory/power APIs, IP Helper, and PDH for core
+CPU/GPU/display/resource fields. WMI is optional enrichment or fallback for
+physical storage inventory, CPU/GPU metadata, physical-disk throughput, and
+ACPI thermal zones. Do not assume every WMI class or provider is present on
+every Windows installation.
+
+Windows temperature collection first reads the native PDH
+`Thermal Zone Information(*)\\Temperature` performance counter. It falls
+back to `MSAcpi_ThermalZoneTemperature` in `root\\WMI` only when PDH has no
+usable zones. Both sources depend on firmware/driver exposure; neither
+guarantees CPU-package or GPU-die temperature. A system with no exposed
+thermal zones correctly returns `null`. NativeRelay does not install a
+sensor driver, read undocumented vendor registers, or infer temperature
+from CPU load.
+
+Windows 10 hardware validation was performed on a physical developer
+machine: CPU utilization, memory usage, battery state, disk throughput and
+network throughput were observed in consecutive resource snapshots.
+Temperature remained unavailable on that device. See
+[hardware validation evidence](hardware-validation.md) for the exact scope
+and limits of that verification.
 
 The Linux adapter uses `/proc` and `/sys` for core resource and hardware
 discovery. GPU identity and connected display discovery start with PCI/DRM
