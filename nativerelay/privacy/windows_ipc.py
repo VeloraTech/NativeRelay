@@ -1,4 +1,4 @@
-"""Fail-closed Windows named-pipe transport for the privacy broker.
+"""Windows named-pipe transport for the NativeRelay-owned privacy broker.
 
 The pipe DACL is restricted to the current user and LocalSystem. Remote
 clients are rejected by the kernel. The accepted server-side handle is the
@@ -187,9 +187,9 @@ def _handle_connection(kernel32, handle: int, *, presenter=None, state_store=Non
         identity_provider = WindowsNamedPipeIdentityProvider(handle)
         broker = TrustedLocalConsentBroker(
             identity_provider=identity_provider,
-            presenter=None,
+            presenter=presenter,
         )
-        manager = GrantManager(broker=broker, identity_provider=identity_provider)
+        manager = GrantManager(broker=broker, identity_provider=identity_provider, state_store=state_store)
         grant_id = manager.request_grant(request)
         response = (
             encode_response(granted=True, grant_id=grant_id, reason="approved")
@@ -218,6 +218,8 @@ class WindowsNamedPipeBrokerServer:
                 or ".." in pipe_name or len(pipe_name) > 240):
             raise ValueError("pipe_name must be a local Windows named-pipe path")
         self._pipe_name = pipe_name
+        self._presenter = presenter
+        self._state_store = state_store
         self._handle: int | None = None
         self._active_handle: int | None = None
         self._lock = threading.RLock()
@@ -299,7 +301,7 @@ class WindowsNamedPipeBrokerServer:
             with self._lock:
                 self._active_handle = handle
             try:
-                _handle_connection(kernel32, handle)
+                _handle_connection(kernel32, handle, presenter=self._presenter, state_store=self._state_store)
             finally:
                 with self._lock:
                     self._active_handle = None
