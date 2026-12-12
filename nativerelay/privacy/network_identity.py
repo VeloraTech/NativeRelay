@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import ipaddress
 import re
+import secrets
 import threading
 from dataclasses import dataclass
 from typing import Callable, Protocol, runtime_checkable
@@ -112,7 +113,7 @@ class NetworkIdentityVault:
         name = self._storage_name(app_id)
         with self._lock:
             key = self._secret_store.get_or_create_secret(
-                name, lambda: __import__("secrets").token_bytes(_KEY_BYTES)
+                name, lambda: secrets.token_bytes(_KEY_BYTES)
             )
         if not isinstance(key, bytes) or len(key) != _KEY_BYTES:
             raise RuntimeError("secure storage returned an invalid key")
