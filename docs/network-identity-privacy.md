@@ -1,6 +1,6 @@
 # Network Identity and Privacy
 
-Status: privacy primitives, OS secret-store adapters, fail-closed grant policy, consent orchestration, and Linux/Windows peer-identity providers are implemented. A Linux Unix-domain IPC transport now provides strict length-prefixed request framing and a private per-user socket. It deliberately denies every grant because a NativeRelay-owned consent UI is not yet available. Windows named-pipe IPC hosting, persistent grants, and live network-interface collection remain outstanding.
+Status: privacy primitives, OS secret-store adapters, fail-closed grant policy, consent orchestration, and Linux/Windows peer-identity providers are implemented. Linux Unix-domain and Windows named-pipe IPC transports now provide strict length-prefixed request framing and derive peer identity from accepted server-side connections. The Windows pipe uses a protected DACL for the current user and LocalSystem, rejects remote clients, and reserves its first pipe instance. Both transports deliberately deny every grant because a NativeRelay-owned consent UI is not yet available. Persistent grants and live network-interface collection remain outstanding.
 
 ## Permission boundary
 
@@ -56,18 +56,19 @@ to pin the exact peer process while resolving its executable hash, UID, and
 process-instance metadata. It fails closed when the kernel does not support
 peer pidfds (Linux 6.5+). The broker must pass only the server-side accepted
 socket; a requester-supplied PID is never accepted. Windows named-pipe peer
-identity resolution is implemented as a building block; a Windows named-pipe broker listener is not yet implemented.
+identity resolution is implemented as a building block, and the Windows named-pipe listener now owns its server-side pipe handle.
 
 This is deliberately **not yet a complete security boundary**. The current grant
-and audit stores are in-memory and do not survive restart. The Linux IPC listener
-owns its AF_UNIX listener and accepted sockets, applies bounded length-prefixed
-framing, rejects caller-supplied identity fields, and derives peer identity from
-the accepted socket. Its presenter is hard-disabled (`None`), so all requests
-are denied. There is no NativeRelay-owned consent UI or production presenter.
-Windows named-pipe IPC hosting is not implemented yet. Until the trusted host
-and UI exist, production raw-identity access must remain disabled. A Python
-caller must never be allowed to supply its own identity provider, broker, or
-approval decision.
+and audit stores are in-memory and do not survive restart. Both IPC transports
+own their listening endpoints and accepted server-side connections, apply
+bounded length-prefixed framing, reject caller-supplied identity fields, and
+derive peer identity from the accepted connection. The Windows pipe DACL is
+restricted to the current user and LocalSystem, and remote clients are rejected.
+Both presenters are hard-disabled (`None`), so all requests are denied. There
+is no NativeRelay-owned consent UI or production presenter. Until the trusted
+host and UI exist, production raw-identity access must remain disabled. A
+Python caller must never be allowed to supply its own identity provider,
+broker, or approval decision.
 
 The production broker must own the IPC listener, derive PID, executable
 identity, user/session, and process-instance data from the OS (including
