@@ -247,6 +247,22 @@ class WindowsNamedPipeBrokerServer:
             kernel32.ConnectNamedPipe.restype = wintypes.BOOL
             kernel32.DisconnectNamedPipe.argtypes = [wintypes.HANDLE]
             kernel32.DisconnectNamedPipe.restype = wintypes.BOOL
+            kernel32.PeekNamedPipe.argtypes = [
+                wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD,
+                ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD),
+                ctypes.POINTER(wintypes.DWORD),
+            ]
+            kernel32.PeekNamedPipe.restype = wintypes.BOOL
+            kernel32.ReadFile.argtypes = [
+                wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD,
+                ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID,
+            ]
+            kernel32.ReadFile.restype = wintypes.BOOL
+            kernel32.WriteFile.argtypes = [
+                wintypes.HANDLE, wintypes.LPCVOID, wintypes.DWORD,
+                ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID,
+            ]
+            kernel32.WriteFile.restype = wintypes.BOOL
             kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
             kernel32.CloseHandle.restype = wintypes.BOOL
             attributes, descriptor, sid_string = _security_attributes(kernel32, advapi32)
