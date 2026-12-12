@@ -81,6 +81,17 @@ revalidated. Linux has a peer-identity provider
 for this broker; Windows has a named-pipe identity provider. Both providers are building blocks only; the trusted broker must own the accepted server-side IPC handle and prevent requesters from constructing or replacing the identity provider. It must be isolated from the
 requesting process; an embedded Python API alone cannot enforce this boundary.
 
+## Broker host operation
+
+Install the package in the intended user environment and launch
+`nativerelay-broker` from that interactive desktop session. Linux requires a
+private `XDG_RUNTIME_DIR` and an active Secret Service session (`secret-tool`);
+Windows uses the current user's DPAPI-protected store and named pipe. The host
+refuses to bind its listener if the vault or Tk desktop preflight fails. The
+consent window is intentionally a desktop application dialog, not an OS
+secure-desktop prompt. Do not enable raw identity collection on systems where
+same-user UI spoofing or a compromised user session is in scope.
+
 ## Protected grant persistence
 
 `nativerelay.privacy.protected_state.ProtectedGrantStateStore` stores the grant-state payload as a secret through the OS-backed `SecretStore` adapter. The payload is versioned, size-bounded, schema-checked, and verified after writes. `GrantManager` can restore and persist grant scope, process identity, expiry, one-time-use state, revocation, and a bounded metadata-only audit trail. It does not persist raw IP/MAC values. Corrupt state or unavailable protected storage must fail closed. This is currently an optional manager dependency and has not yet been connected to the IPC listeners; a single NativeRelay-owned broker process must serialize all mutations.
