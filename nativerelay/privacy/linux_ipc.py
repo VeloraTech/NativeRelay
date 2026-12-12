@@ -14,13 +14,11 @@ import sys
 import threading
 from pathlib import Path
 
-from .consent import TrustedLocalConsentBroker
-from .grants import GrantManager
+from .broker_service import process_request
 from .linux_peer_identity import LinuxPeerIdentityProvider
 from .broker_protocol import (
     MAX_MESSAGE_BYTES as _MAX_MESSAGE_BYTES,
     BrokerProtocolError,
-    decode_request,
     encode_response,
 )
 
@@ -59,25 +57,12 @@ def handle_connection(connection: socket.socket, *, presenter=None, state_store=
     """
     connection.settimeout(_SOCKET_TIMEOUT_SECONDS)
     try:
-        request = decode_request(read_frame(connection))
+        payload = read_frame(connection)
         identity_provider = LinuxPeerIdentityProvider(connection)
-        broker = TrustedLocalConsentBroker(
-            identity_provider=identity_provider,
-            presenter=presenter,
+        response = process_request(
+            payload, identity_provider=identity_provider,
+            presenter=presenter, state_store=state_store,
         )
-        manager = GrantManager(
-            broker=broker,
-            identity_provider=identity_provider,
-            state_store=state_store,
-        )
-        grant_id = manager.request_grant(request)
-        if grant_id is None:
-            response = encode_response(
-                granted=False, reason="trusted_consent_unavailable",
-            )
-        else:
-            # The broker host may approve only after explicit UI consent and persistence.
-            response = encode_response(granted=True, grant_id=grant_id, reason="approved")
         write_frame(connection, response)
     except (BrokerProtocolError, OSError, RuntimeError, ValueError, RecursionError):
         try:
