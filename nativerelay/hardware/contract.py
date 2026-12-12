@@ -12,6 +12,7 @@ registered with the default contract on first use.
 from __future__ import annotations
 
 import platform as _platform
+import time
 
 from .models import (
     Availability,
@@ -77,18 +78,51 @@ class HardwareContract:
             return _unsupported_profile(target)
         return adapter.get_hardware_profile()
 
-    def get_resource_snapshot(self, platform: str | None = None) -> ResourceSnapshot:
-        """Collect a dynamic resource snapshot for the given platform.
+    def get_resource_snapshot(
+        self,
+        platform: str | None = None,
+        *,
+        wait_until_ready: bool = True,
+        timeout: float = 3.0,
+        poll_interval: float = 0.2,
+    ) -> ResourceSnapshot:
+        """Collect a snapshot, waiting for initial rate baselines by default.
 
-        platform defaults to the running platform. Unknown platforms return a
-        snapshot with availability=unsupported.
+        Unavailable metrics have terminal availability states. Metrics still
+        establishing their first valid sample are marked INITIALIZING. Set
+        wait_until_ready=False to receive that immediate partial snapshot.
         """
+        if not isinstance(wait_until_ready, bool):
+            raise TypeError("wait_until_ready must be a bool")
+        if timeout < 0:
+            raise ValueError("timeout must be non-negative")
+        if poll_interval <= 0:
+            raise ValueError("poll_interval must be positive")
         target = (platform or _platform.system().lower())
         self._ensure_adapter(target)
         adapter = self._adapters.get(target)
         if adapter is None:
             return _unsupported_snapshot()
-        return adapter.get_resource_snapshot()
+        snapshot = adapter.get_resource_snapshot()
+        if not wait_until_ready or snapshot.is_ready:
+            return snapshot
+
+        deadline = time.monotonic() + timeout
+        while not snapshot.is_ready:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                pending = [
+                    name for name, status in snapshot.metric_availability.items()
+                    if status.value == "initializing"
+                ]
+                raise TimeoutError(
+                    "NativeRelay initial resource sampling timed out; "
+                    f"still initializing: {', '.join(pending)}. "
+                    "Use wait_until_ready=False to inspect the partial snapshot."
+                )
+            time.sleep(min(poll_interval, remaining))
+            snapshot = adapter.get_resource_snapshot()
+        return snapshot
 
 
 def _unsupported_profile(platform: str) -> HardwareProfile:
@@ -151,9 +185,20 @@ def get_hardware_profile(platform: str | None = None) -> HardwareProfile:
     return _default_contract.get_hardware_profile(platform)
 
 
-def get_resource_snapshot(platform: str | None = None) -> ResourceSnapshot:
-    """Collect a dynamic resource snapshot for the given platform."""
-    return _default_contract.get_resource_snapshot(platform)
+def get_resource_snapshot(
+    platform: str | None = None,
+    *,
+    wait_until_ready: bool = True,
+    timeout: float = 3.0,
+    poll_interval: float = 0.2,
+) -> ResourceSnapshot:
+    """Collect a ready resource snapshot unless explicitly asked not to wait."""
+    return _default_contract.get_resource_snapshot(
+        platform,
+        wait_until_ready=wait_until_ready,
+        timeout=timeout,
+        poll_interval=poll_interval,
+    )
 
 
 def get_provider_info() -> ProviderInfo:
