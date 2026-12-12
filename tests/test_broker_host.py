@@ -49,7 +49,7 @@ class BrokerHostTests(unittest.TestCase):
     def test_windows_host_owns_presenter_and_protected_state_store(self):
         presenter = FakePresenter()
         with patch.object(broker_host, "create_platform_secret_store", return_value=MemoryVault()):
-            with patch.object(broker_host, "TkConsentPresenter", return_value=presenter):
+            with patch.object(broker_host, "create_platform_consent_presenter", return_value=presenter):
                 with patch.object(broker_host.platform, "system", return_value="Windows"):
                     with patch.object(broker_host, "WindowsNamedPipeBrokerServer") as server:
                         broker_host._build_server()
