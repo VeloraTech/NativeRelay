@@ -142,7 +142,7 @@ def handle_connection(connection: socket.socket) -> None:
             # Defensive only: this branch is unreachable while presenter=None.
             response = encode_response(granted=True, grant_id=grant_id, reason="approved")
         write_frame(connection, response)
-    except (BrokerProtocolError, OSError, RuntimeError, ValueError):
+    except (BrokerProtocolError, OSError, RuntimeError, ValueError, RecursionError):
         try:
             write_frame(connection, encode_response(
                 granted=False, reason="invalid_or_unavailable_request",
@@ -168,6 +168,7 @@ class LinuxUnixBrokerServer:
         self._runtime_dir = base / "nativerelay"
         self._socket_path = self._runtime_dir / "broker.sock"
         self._listener: socket.socket | None = None
+        self._socket_identity: tuple[int, int] | None = None
         self._stop = threading.Event()
 
     @property
@@ -198,6 +199,8 @@ class LinuxUnixBrokerServer:
             existing = self._socket_path.lstat()
         except FileNotFoundError:
             existing = None
+        if len(os.fsencode(self._socket_path)) >= 108:
+            raise OSError("broker socket path exceeds the AF_UNIX path limit")
         if existing is not None:
             if not stat.S_ISSOCK(existing.st_mode) or existing.st_uid != self._uid:
                 raise PermissionError("refusing to replace a non-owned broker path")
@@ -208,23 +211,31 @@ class LinuxUnixBrokerServer:
             except OSError:
                 # The parent directory is private and the stale socket is owned
                 # by this UID; only this exact socket entry may be removed.
-                self._socket_path.unlink()
+                try:
+                    self._socket_path.unlink()
+                except FileNotFoundError:
+                    pass
             else:
                 raise RuntimeError("NativeRelay broker is already listening")
             finally:
                 probe.close()
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        bound = False
         try:
             listener.bind(str(self._socket_path))
+            bound = True
             os.chmod(self._socket_path, 0o600)
             listener.listen(8)
             listener.settimeout(0.5)
+            info = self._socket_path.lstat()
+            self._socket_identity = (info.st_dev, info.st_ino)
         except Exception:
             listener.close()
-            try:
-                self._socket_path.unlink()
-            except OSError:
-                pass
+            if bound:
+                try:
+                    self._socket_path.unlink()
+                except OSError:
+                    pass
             raise
         self._listener = listener
         self._stop.clear()
@@ -251,7 +262,10 @@ class LinuxUnixBrokerServer:
             listener.close()
         try:
             info = self._socket_path.lstat()
-            if stat.S_ISSOCK(info.st_mode) and info.st_uid == self._uid:
+            identity = (info.st_dev, info.st_ino)
+            if (stat.S_ISSOCK(info.st_mode) and info.st_uid == self._uid
+                    and identity == self._socket_identity):
                 self._socket_path.unlink()
         except FileNotFoundError:
             pass
+        self._socket_identity = None
