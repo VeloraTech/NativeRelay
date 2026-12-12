@@ -19,6 +19,7 @@ from .network_identity import (
 )
 from .linux_peer_identity import LinuxPeerIdentityProvider, PeerIdentityError
 from .linux_ipc import LinuxUnixBrokerServer, BrokerProtocolError
+from .windows_ipc import WindowsNamedPipeBrokerServer, WindowsBrokerError
 from .windows_peer_identity import WindowsNamedPipeIdentityProvider, WindowsPeerIdentityError
 from .consent import ConsentPresenter, TrustedLocalConsentBroker
 from .grants import (
@@ -56,4 +57,6 @@ __all__ = [
     "BrokerProtocolError",
     "WindowsNamedPipeIdentityProvider",
     "WindowsPeerIdentityError",
+    "WindowsNamedPipeBrokerServer",
+    "WindowsBrokerError",
 ]
