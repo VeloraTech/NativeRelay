@@ -26,6 +26,7 @@ from .platform_consent import (
     PolkitConsentPresenter, WindowsSecureCredentialPresenter,
     PlatformConsentUnavailable, create_platform_consent_presenter,
 )
+from .client import BrokerClientError, request_network_identity_grant, read_network_identity
 from .native_network_identity import (
     NetworkIdentityCollectionError, collect_network_identity,
 )
