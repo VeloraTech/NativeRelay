@@ -55,6 +55,8 @@ class NetworkIdentityRequest:
     one_time: bool = False
 
     def __post_init__(self) -> None:
+        if isinstance(self.kinds, (str, bytes)) or isinstance(self.interfaces, (str, bytes)):
+            raise ValueError("kinds and interfaces must be collections, not strings")
         try:
             kinds = frozenset(self.kinds)
             interfaces = frozenset(self.interfaces)
@@ -71,7 +73,8 @@ class NetworkIdentityRequest:
         if any(not isinstance(item, str) or not item.strip() or len(item) > 128
                for item in interfaces):
             raise ValueError("interface scopes must be non-empty names up to 128 characters")
-        if isinstance(self.ttl_seconds, bool) or not 1 <= self.ttl_seconds <= _MAX_TTL_SECONDS:
+        if (isinstance(self.ttl_seconds, bool) or not isinstance(self.ttl_seconds, int)
+                or not 1 <= self.ttl_seconds <= _MAX_TTL_SECONDS):
             raise ValueError("ttl_seconds must be between 1 second and 24 hours")
 
 
@@ -158,7 +161,8 @@ class GrantManager:
             self._record("denied", None, "unknown", request.permission,
                          "identity_or_consent_error")
             return None
-        if (not isinstance(decision, ConsentDecision) or not decision.approved
+        if (not isinstance(decision, ConsentDecision)
+                or not isinstance(decision.approved, bool) or not decision.approved
                 or decision.identity != identity or decision.request != request):
             self._record("denied", None, identity.consumer_id, request.permission,
                          "consent_not_approved_or_binding_mismatch")
