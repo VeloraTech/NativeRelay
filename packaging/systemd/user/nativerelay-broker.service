@@ -1,0 +1,27 @@
+[Unit]
+Description=NativeRelay network identity privacy broker
+Documentation=https://github.com/VeloraTech/NativeRelay
+After=graphical-session.target dbus.service
+Wants=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/nativerelay-broker
+Restart=on-failure
+RestartSec=3
+StartLimitIntervalSec=60
+StartLimitBurst=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%t/nativerelay
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=true
+MemoryDenyWriteExecute=true
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target
