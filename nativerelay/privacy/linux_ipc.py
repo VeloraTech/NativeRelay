@@ -2,8 +2,7 @@
 
 This transport is deliberately not an authorization boundary by itself. It
 owns its listener and accepted sockets, derives peer identity from the kernel,
-and currently has no consent presenter. Consequently every grant request is
-denied until a NativeRelay-owned trusted UI is integrated.
+and receives its presenter and protected state store only from the broker host.
 """
 from __future__ import annotations
 
@@ -55,9 +54,8 @@ def write_frame(connection: socket.socket, payload: bytes) -> None:
 def handle_connection(connection: socket.socket, *, presenter=None, state_store=None) -> None:
     """Handle exactly one request on a broker-owned accepted socket.
 
-    There is intentionally no injectable presenter or identity provider here.
-    A NativeRelay-owned consent UI must be integrated before grants can be
-    issued. For now this endpoint derives peer identity and fails closed.
+    Presenter and state-store dependencies are installed only by the broker host.
+    The requester cannot supply or replace either dependency over IPC.
     """
     connection.settimeout(_SOCKET_TIMEOUT_SECONDS)
     try:
@@ -65,11 +63,12 @@ def handle_connection(connection: socket.socket, *, presenter=None, state_store=
         identity_provider = LinuxPeerIdentityProvider(connection)
         broker = TrustedLocalConsentBroker(
             identity_provider=identity_provider,
-            presenter=None,
+            presenter=presenter,
         )
         manager = GrantManager(
             broker=broker,
             identity_provider=identity_provider,
+            state_store=state_store,
         )
         grant_id = manager.request_grant(request)
         if grant_id is None:
@@ -96,6 +95,8 @@ class LinuxUnixBrokerServer:
         if not sys.platform.startswith("linux"):
             raise OSError("Linux Unix broker is only available on Linux")
         self._uid = os.getuid()
+        self._presenter = presenter
+        self._state_store = state_store
         if runtime_dir is None:
             runtime_value = os.environ.get("XDG_RUNTIME_DIR")
             if not runtime_value:
@@ -191,7 +192,7 @@ class LinuxUnixBrokerServer:
                     break
                 raise
             with connection:
-                handle_connection(connection)
+                handle_connection(connection, presenter=self._presenter, state_store=self._state_store)
 
     def close(self) -> None:
         self._stop.set()
