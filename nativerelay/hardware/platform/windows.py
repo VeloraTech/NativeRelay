@@ -150,6 +150,10 @@ class _WindowsDiskCounter:
         except (AttributeError, OSError):
             self.close()
 
+    @property
+    def primed(self):
+        return self._primed
+
     def sample(self):
         if not self.available:
             return None, None
@@ -466,14 +470,59 @@ class WindowsHardwareAdapter(HardwareAdapter):
                        else None)
         battery_charge = power.battery.charge_percent if power and power.battery else None
         battery_charging = power.battery.charging if power and power.battery else None
+        metric_availability = {
+            "cpu_usage_percent": (
+                Availability.AVAILABLE if cpu_usage is not None else
+                Availability.INITIALIZING if self._cpu_sampler.has_baseline else
+                Availability.UNAVAILABLE
+            ),
+            "disk_read_bytes_per_sec": (
+                Availability.AVAILABLE if disk_read is not None else
+                Availability.INITIALIZING if (self._disk_counter.available and self._disk_counter.primed) else
+                Availability.UNAVAILABLE
+            ),
+            "disk_write_bytes_per_sec": (
+                Availability.AVAILABLE if disk_write is not None else
+                Availability.INITIALIZING if (self._disk_counter.available and self._disk_counter.primed) else
+                Availability.UNAVAILABLE
+            ),
+            "network_recv_bytes_per_sec": (
+                Availability.AVAILABLE if network_recv is not None else
+                Availability.INITIALIZING if self._network_sampler.has_baseline else
+                Availability.UNAVAILABLE
+            ),
+            "network_sent_bytes_per_sec": (
+                Availability.AVAILABLE if network_sent is not None else
+                Availability.INITIALIZING if self._network_sampler.has_baseline else
+                Availability.UNAVAILABLE
+            ),
+            "battery_charge_percent": (
+                Availability.AVAILABLE if battery_charge is not None else
+                Availability.NOT_APPLICABLE if not power.battery or not getattr(power.battery, "present", True) else
+                Availability.UNAVAILABLE
+            ),
+            "battery_charging": (
+                Availability.AVAILABLE if battery_charging is not None else
+                Availability.NOT_APPLICABLE if not power.battery or not getattr(power.battery, "present", True) else
+                Availability.UNAVAILABLE
+            ),
+            "temperature_celsius": (
+                Availability.AVAILABLE if temperature is not None else
+                Availability.UNSUPPORTED if not thermal else
+                Availability.UNAVAILABLE
+            ),
+        }
         snapshot_availability = (
-            Availability.AVAILABLE
-            if any(value is not None for value in (
-                cpu_usage, memory_used, memory.usage_percent,
-                battery_charge, battery_charging, disk_read, disk_write,
-                network_recv, network_sent, temperature,
-            ))
-            else Availability.UNAVAILABLE
+            Availability.AVAILABLE if any(
+                value is not None for value in (
+                    cpu_usage, memory_used, memory.usage_percent,
+                    battery_charge, battery_charging, disk_read, disk_write,
+                    network_recv, network_sent, temperature,
+                )
+            ) else Availability.INITIALIZING if any(
+                status == Availability.INITIALIZING
+                for status in metric_availability.values()
+            ) else Availability.UNAVAILABLE
         )
         return ResourceSnapshot(
             cpu_usage_percent=cpu_usage,
@@ -487,6 +536,7 @@ class WindowsHardwareAdapter(HardwareAdapter):
             battery_charging=battery_charging,
             temperature_celsius=temperature,
             availability=snapshot_availability,
+            metric_availability=metric_availability,
         )
 
     def _collect_disk_io(self):
@@ -559,8 +609,10 @@ class WindowsHardwareAdapter(HardwareAdapter):
                 ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)
             )
         except (AttributeError, OSError):
+            self._cpu_sampler.reset()
             return None
         if not ok:
+            self._cpu_sampler.reset()
             return None
         idle_ticks = idle.as_int()
         kernel_ticks = kernel.as_int()

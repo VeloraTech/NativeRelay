@@ -9,7 +9,15 @@ from nativerelay.metrics import (
 class CpuUsageSamplerTests(unittest.TestCase):
     def test_first_sample_is_baseline(self):
         sampler = CpuUsageSampler()
+        self.assertFalse(sampler.has_baseline)
         self.assertIsNone(sampler.sample(100, 40))
+        self.assertTrue(sampler.has_baseline)
+
+    def test_reset_discards_baseline(self):
+        sampler = CpuUsageSampler()
+        sampler.sample(100, 40)
+        sampler.reset()
+        self.assertFalse(sampler.has_baseline)
 
     def test_calculates_busy_percentage_from_counter_delta(self):
         sampler = CpuUsageSampler()
@@ -32,7 +40,9 @@ class CpuUsageSamplerTests(unittest.TestCase):
 class DiskIoSamplerTests(unittest.TestCase):
     def test_first_sample_is_baseline(self):
         sampler = DiskIoSampler()
+        self.assertFalse(sampler.has_baseline)
         self.assertEqual(sampler.sample(1000, 2000, now=1.0), (None, None))
+        self.assertTrue(sampler.has_baseline)
 
     def test_calculates_bytes_per_second(self):
         sampler = DiskIoSampler()
@@ -95,7 +105,9 @@ class LinuxDiskstatsParserTests(unittest.TestCase):
 class NetworkIoSamplerTests(unittest.TestCase):
     def test_first_sample_establishes_baseline(self):
         sampler = NetworkIoSampler()
+        self.assertFalse(sampler.has_baseline)
         self.assertEqual(sampler.sample(1000, 2000, now=1.0), (None, None))
+        self.assertTrue(sampler.has_baseline)
 
     def test_calculates_received_and_sent_bytes_per_second(self):
         sampler = NetworkIoSampler()

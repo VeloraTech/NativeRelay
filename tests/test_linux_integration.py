@@ -112,8 +112,11 @@ class LinuxCollectorIntegrationTests(unittest.TestCase):
                     # operations may not be delivered even though collector setup succeeds.
                     # This is a known limitation of the CI sandbox, not a code bug.
                     if mode == "dir-only" and len(all_events) == 0:
-                        print("SKIP: dir-only event verification skipped in container environment (no events delivered)", file=sys.stderr)
-                        return
+                        self.skipTest(
+                            "fanotify initialized in dir-only mode, but this CI/container "
+                            "did not deliver directory events; live fanotify behavior remains "
+                            "unverified in this environment"
+                        )
                 
                 for et in expected_types:
                     self.assertIn(et, seen, f"Missing {et} for {watch_path} in mode {mode}")

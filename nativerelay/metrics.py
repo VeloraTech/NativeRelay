@@ -15,6 +15,16 @@ class CpuUsageSampler:
         self._previous: tuple[int, int] | None = None
         self._lock = Lock()
 
+    @property
+    def has_baseline(self) -> bool:
+        with self._lock:
+            return self._previous is not None
+
+    def reset(self):
+        """Discard the CPU counter baseline after a source read fails."""
+        with self._lock:
+            self._previous = None
+
     def sample(self, total: int, idle: int) -> float | None:
         if not isinstance(total, int) or not isinstance(idle, int):
             return None
@@ -45,6 +55,11 @@ class DiskIoSampler:
         self._clock = monotonic
         self._previous = None
         self._lock = Lock()
+
+    @property
+    def has_baseline(self) -> bool:
+        with self._lock:
+            return self._previous is not None
 
     def reset(self):
         """Discard the current baseline after a source becomes unavailable."""
@@ -89,6 +104,11 @@ class NetworkIoSampler:
         self._clock = monotonic
         self._previous = None
         self._lock = Lock()
+
+    @property
+    def has_baseline(self) -> bool:
+        with self._lock:
+            return self._previous is not None
 
     def reset(self):
         with self._lock:
