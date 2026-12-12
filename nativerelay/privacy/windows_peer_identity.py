@@ -46,6 +46,28 @@ class WindowsNamedPipeIdentityProvider:
     def identify(self) -> ConsumerIdentity:
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+        kernel32.GetNamedPipeClientProcessId.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.ULONG)]
+        kernel32.GetNamedPipeClientProcessId.restype = wintypes.BOOL
+        kernel32.GetNamedPipeClientSessionId.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        kernel32.GetNamedPipeClientSessionId.restype = wintypes.BOOL
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+        kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+        kernel32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(_FILETIME)] * 4
+        kernel32.GetProcessTimes.restype = wintypes.BOOL
+        kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        kernel32.LocalFree.argtypes = [wintypes.HANDLE]
+        kernel32.LocalFree.restype = wintypes.HANDLE
+        advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+        advapi32.OpenProcessToken.restype = wintypes.BOOL
+        advapi32.GetTokenInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+        advapi32.GetTokenInformation.restype = wintypes.BOOL
+        advapi32.ConvertSidToStringSidW.argtypes = [wintypes.LPVOID, ctypes.POINTER(wintypes.LPWSTR)]
+        advapi32.ConvertSidToStringSidW.restype = wintypes.BOOL
 
         client_pid = wintypes.ULONG()
         if not kernel32.GetNamedPipeClientProcessId(self._pipe, ctypes.byref(client_pid)):
@@ -86,7 +108,7 @@ class WindowsNamedPipeIdentityProvider:
                 raise self._error("GetTokenInformation(size)")
             token_buffer = ctypes.create_string_buffer(required.value)
             if not advapi32.GetTokenInformation(
-                token, 1, token_buffer, required, ctypes.byref(required)
+                token, 1, token_buffer, required.value, ctypes.byref(required)
             ):
                 raise self._error("GetTokenInformation")
             token_user = ctypes.cast(token_buffer, ctypes.POINTER(_TOKEN_USER)).contents
@@ -117,9 +139,9 @@ class WindowsNamedPipeIdentityProvider:
         except OSError as exc:
             raise WindowsPeerIdentityError("could not establish named-pipe client identity") from exc
         finally:
-            if sid_text_ptr:
+            if sid_text_ptr.value:
                 kernel32.LocalFree(ctypes.cast(sid_text_ptr, wintypes.HANDLE))
-            if token:
+            if token.value:
                 kernel32.CloseHandle(token)
             kernel32.CloseHandle(process)
 
