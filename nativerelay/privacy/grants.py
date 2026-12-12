@@ -7,6 +7,8 @@ boolean or caller-provided app_id can create a grant.
 """
 from __future__ import annotations
 
+import json
+import math
 import threading
 import time
 import uuid
@@ -127,9 +129,9 @@ class AuditRecord:
 class GrantManager:
     """Central authorization policy; denies unless trusted broker + identity exist.
 
-    Grants and audit records are process-memory only in this first slice. They
-    intentionally do not survive restart until an authenticated broker and
-    protected grant persistence format are implemented.
+    Persistence is optional and must be supplied by the NativeRelay-owned
+    broker using an OS-protected state store. The store is a single-writer
+    contract: the broker serializes all requests and mutations.
     """
 
     def __init__(
@@ -138,13 +140,19 @@ class GrantManager:
         broker: TrustedConsentBroker | None = None,
         identity_provider: ConsumerIdentityProvider | None = None,
         clock: Callable[[], float] = time.time,
+        state_store: GrantStateStore | None = None,
     ) -> None:
         self._broker = broker
         self._identity_provider = identity_provider
         self._clock = clock
+        self._state_store = state_store
         self._grants: dict[str, _Grant] = {}
         self._audit: list[AuditRecord] = []
         self._lock = threading.RLock()
+        if self._state_store is not None:
+            payload = self._state_store.load()
+            if payload is not None:
+                self._restore_state(payload)
 
     def request_grant(self, request: NetworkIdentityRequest) -> str | None:
         """Ask the trusted broker; returns None when consent cannot be established."""
@@ -178,6 +186,13 @@ class GrantManager:
             self._grants[grant_id] = grant
             self._append_audit("granted", grant_id, identity.consumer_id,
                                request.permission, "trusted_user_approval")
+            try:
+                self._persist_locked()
+            except Exception:
+                self._grants.pop(grant_id, None)
+                self._append_audit("denied", None, identity.consumer_id,
+                                   request.permission, "protected_state_unavailable")
+                return None
         return grant_id
 
     def authorize(
@@ -213,6 +228,13 @@ class GrantManager:
             else:
                 self._append_audit("authorized", grant_id, identity.consumer_id,
                                    permission, "grant_valid")
+            try:
+                self._persist_locked()
+            except Exception:
+                # Do not return authorization when the updated use/audit state
+                # could not be durably recorded.
+                grant.revoked = True
+                return False
             return True
 
     @staticmethod
@@ -244,6 +266,10 @@ class GrantManager:
             grant.revoked = True
             self._append_audit("revoked", grant_id, grant.identity.consumer_id,
                                grant.request.permission, "explicit_revocation")
+            try:
+                self._persist_locked()
+            except Exception:
+                return False
             return True
 
     def audit_records(self) -> tuple[AuditRecord, ...]:
@@ -262,3 +288,126 @@ class GrantManager:
             event=event, grant_id=grant_id, consumer_id=consumer_id,
             permission=permission, timestamp=self._clock(), reason=reason,
         ))
+        if len(self._audit) > 1000:
+            del self._audit[:-1000]
+
+    def _persist_locked(self) -> None:
+        if self._state_store is None:
+            return
+        grants = []
+        for grant in self._grants.values():
+            grants.append({
+                "grant_id": grant.grant_id,
+                "identity": {
+                    "consumer_id": grant.identity.consumer_id,
+                    "pid": grant.identity.pid,
+                    "user_id": grant.identity.user_id,
+                    "executable": grant.identity.executable,
+                    "executable_sha256": grant.identity.executable_sha256,
+                    "process_instance": grant.identity.process_instance,
+                },
+                "request": {
+                    "permission": grant.request.permission,
+                    "kinds": sorted(grant.request.kinds),
+                    "interfaces": sorted(grant.request.interfaces),
+                    "ttl_seconds": grant.request.ttl_seconds,
+                    "one_time": grant.request.one_time,
+                },
+                "issued_at": grant.issued_at,
+                "expires_at": grant.expires_at,
+                "uses_remaining": grant.uses_remaining,
+                "revoked": grant.revoked,
+            })
+        audit = [
+            {"event": item.event, "grant_id": item.grant_id,
+             "consumer_id": item.consumer_id, "permission": item.permission,
+             "timestamp": item.timestamp, "reason": item.reason}
+            for item in self._audit
+        ]
+        payload = json.dumps(
+            {"version": 1, "grants": grants, "audit": audit},
+            separators=(",", ":"), sort_keys=True,
+        ).encode("utf-8")
+        self._state_store.save(payload)
+
+    def _restore_state(self, payload: bytes) -> None:
+        if not isinstance(payload, bytes) or not payload or len(payload) > 1024 * 1024:
+            raise ValueError("persisted grant state has an invalid size")
+        try:
+            data = json.loads(payload.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+            raise ValueError("persisted grant state is corrupt") from exc
+        if (not isinstance(data, dict) or set(data) != {"version", "grants", "audit"}
+                or type(data["version"]) is not int or data["version"] != 1
+                or not isinstance(data["grants"], list)
+                or not isinstance(data["audit"], list)
+                or len(data["grants"]) > 10000 or len(data["audit"]) > 1000):
+            raise ValueError("persisted grant state has an unsupported schema")
+        restored: dict[str, _Grant] = {}
+        for item in data["grants"]:
+            if not isinstance(item, dict) or set(item) != {
+                "grant_id", "identity", "request", "issued_at", "expires_at",
+                "uses_remaining", "revoked",
+            }:
+                raise ValueError("persisted grant record is malformed")
+            grant_id = item["grant_id"]
+            try:
+                if not isinstance(grant_id, str) or len(grant_id) != 32:
+                    raise ValueError
+                uuid.UUID(hex=grant_id)
+            except (ValueError, AttributeError):
+                raise ValueError("persisted grant identifier is invalid") from None
+            identity_data, request_data = item["identity"], item["request"]
+            if not isinstance(identity_data, dict) or set(identity_data) != {
+                "consumer_id", "pid", "user_id", "executable",
+                "executable_sha256", "process_instance",
+            }:
+                raise ValueError("persisted consumer identity is malformed")
+            if not isinstance(request_data, dict) or set(request_data) != {
+                "permission", "kinds", "interfaces", "ttl_seconds", "one_time",
+            }:
+                raise ValueError("persisted grant scope is malformed")
+            identity = ConsumerIdentity(**identity_data)
+            request = NetworkIdentityRequest(
+                permission=request_data["permission"],
+                kinds=frozenset(request_data["kinds"]),
+                interfaces=frozenset(request_data["interfaces"]),
+                ttl_seconds=request_data["ttl_seconds"],
+                one_time=request_data["one_time"],
+            )
+            issued_at, expires_at = item["issued_at"], item["expires_at"]
+            if (isinstance(issued_at, bool) or not isinstance(issued_at, (int, float))
+                    or isinstance(expires_at, bool) or not isinstance(expires_at, (int, float))
+                    or not math.isfinite(issued_at) or not math.isfinite(expires_at)
+                    or expires_at <= issued_at):
+                raise ValueError("persisted grant timestamps are invalid")
+            uses = item["uses_remaining"]
+            if uses is not None and (type(uses) is not int or uses < 0):
+                raise ValueError("persisted grant use count is invalid")
+            if not isinstance(item["revoked"], bool):
+                raise ValueError("persisted grant revocation state is invalid")
+            restored[grant_id] = _Grant(
+                grant_id=grant_id, identity=identity, request=request,
+                issued_at=float(issued_at), expires_at=float(expires_at),
+                uses_remaining=uses, revoked=item["revoked"],
+            )
+        restored_audit = []
+        for item in data["audit"]:
+            if not isinstance(item, dict) or set(item) != {
+                "event", "grant_id", "consumer_id", "permission", "timestamp", "reason",
+            }:
+                raise ValueError("persisted audit record is malformed")
+            if (not all(isinstance(item[key], str) and item[key]
+                        for key in ("event", "consumer_id", "permission", "reason"))
+                    or (item["grant_id"] is not None and not isinstance(item["grant_id"], str))
+                    or isinstance(item["timestamp"], bool)
+                    or not isinstance(item["timestamp"], (int, float))
+                    or not math.isfinite(item["timestamp"])):
+                raise ValueError("persisted audit record contains invalid fields")
+            restored_audit.append(AuditRecord(
+                event=item["event"], grant_id=item["grant_id"],
+                consumer_id=item["consumer_id"], permission=item["permission"],
+                timestamp=float(item["timestamp"]), reason=item["reason"],
+            ))
+        self._grants = restored
+        self._audit = restored_audit
