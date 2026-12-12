@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import platform
 import sys
-import threading
+import signal
 
 from .consent import TkConsentPresenter
 from .protected_state import ProtectedGrantStateStore
