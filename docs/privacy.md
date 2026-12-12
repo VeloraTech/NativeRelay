@@ -13,7 +13,7 @@ and are not reversible without the protected key. They are still linkable and
 must be treated as sensitive metadata.
 
 The pseudonymization API requires an injected OS-protected `SecretStore`. No
-plaintext or in-memory production fallback is provided. The raw-identity
-permission `network.identity.read`, trusted consent flow, and platform secret
-store implementations are still under development. See
+plaintext or in-memory production fallback is provided. The `network.identity.read` grant flow is brokered through the NativeRelay-owned
+host and OS-protected state. Raw network-interface collection and enforcement
+at a raw-identity access API are not implemented or exposed. See
 [Network Identity and Privacy](network-identity-privacy.md).
