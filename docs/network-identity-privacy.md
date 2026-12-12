@@ -59,13 +59,15 @@ socket; a requester-supplied PID is never accepted. Windows named-pipe peer
 identity resolution is implemented as a building block; a Windows named-pipe broker listener is not yet implemented.
 
 This is deliberately **not yet a complete security boundary**. The current grant
-and audit stores are in-memory and do not survive restart. The consent orchestration class exists, but the repository does not yet
-contain the NativeRelay-owned consent UI or IPC listener that owns accepted
-connections and wires these platform identity providers into the grant
-manager. The current presenter is an interface only; there is no production
-presenter. Until the trusted host and UI exist, production raw-identity access
-must remain disabled. A Python caller must never be
-allowed to supply its own identity provider, broker, or approval decision.
+and audit stores are in-memory and do not survive restart. The Linux IPC listener
+owns its AF_UNIX listener and accepted sockets, applies bounded length-prefixed
+framing, rejects caller-supplied identity fields, and derives peer identity from
+the accepted socket. Its presenter is hard-disabled (`None`), so all requests
+are denied. There is no NativeRelay-owned consent UI or production presenter.
+Windows named-pipe IPC hosting is not implemented yet. Until the trusted host
+and UI exist, production raw-identity access must remain disabled. A Python
+caller must never be allowed to supply its own identity provider, broker, or
+approval decision.
 
 The production broker must own the IPC listener, derive PID, executable
 identity, user/session, and process-instance data from the OS (including
