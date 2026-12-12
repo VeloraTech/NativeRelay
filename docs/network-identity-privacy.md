@@ -1,7 +1,7 @@
 # Network Identity and Privacy
 
-Status: initial privacy primitives implemented; OS-backed storage and consent
-management are not yet implemented.
+Status: initial privacy primitives and OS secret-store adapters implemented.
+Trusted consent/grants and live network-interface collection are not yet implemented.
 
 ## Permission boundary
 
@@ -58,9 +58,21 @@ implement a parallel permission check or bypass it.
 
 ## Platform storage requirements
 
-A production `SecretStore` must use the operating system's protected secret
-facility (for example DPAPI on Windows, Keychain on macOS, and Secret Service
-on Linux). If the facility is unavailable or locked, NativeRelay must report
-that secure storage is unavailable and refuse to persist or expose protected
-identity data. Plaintext files, environment variables and hard-coded keys are
-not acceptable fallbacks.
+The current adapters are exposed from `nativerelay.privacy`:
+
+- Windows: `WindowsDPAPISecretStore` uses DPAPI CurrentUser protection and
+  stores only encrypted blobs under the user's LocalAppData directory.
+- macOS: `MacOSKeychainSecretStore` uses the login Keychain through the system
+  `security` utility.
+- Linux: `LinuxSecretServiceStore` uses Secret Service through `secret-tool`
+  (provided by libsecret-tools).
+- `create_platform_secret_store()` selects the current platform backend and
+  fails closed if its protected facility is unavailable.
+
+The base implementation serializes get-or-create with a per-user inter-process
+lock so concurrent NativeRelay processes do not generate competing keys.
+There is no plaintext or in-memory fallback. Linux requires an active Secret
+Service session; macOS may require Keychain authorization; Windows DPAPI keys
+are tied to the current Windows user profile. These platform adapters still
+need live testing on their native operating systems before being treated as
+release-validated.
