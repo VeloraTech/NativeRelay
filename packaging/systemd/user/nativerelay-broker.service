@@ -19,7 +19,6 @@ ProtectHome=read-only
 ReadWritePaths=%t/nativerelay
 RestrictAddressFamilies=AF_UNIX
 LockPersonality=true
-MemoryDenyWriteExecute=true
 StandardOutput=journal
 StandardError=journal
 
