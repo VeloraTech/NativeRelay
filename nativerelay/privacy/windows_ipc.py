@@ -181,7 +181,7 @@ def _write_frame(kernel32, handle: int, payload: bytes) -> None:
         offset += written.value
 
 
-def _handle_connection(kernel32, handle: int) -> None:
+def _handle_connection(kernel32, handle: int, *, presenter=None, state_store=None) -> None:
     try:
         request = decode_request(_read_frame(kernel32, handle))
         identity_provider = WindowsNamedPipeIdentityProvider(handle)
@@ -210,7 +210,7 @@ def _handle_connection(kernel32, handle: int) -> None:
 class WindowsNamedPipeBrokerServer:
     """Single-instance, per-user Windows named-pipe broker listener."""
 
-    def __init__(self, *, pipe_name: str = _DEFAULT_PIPE_NAME) -> None:
+    def __init__(self, *, pipe_name: str = _DEFAULT_PIPE_NAME, presenter=None, state_store=None) -> None:
         if sys.platform != "win32":
             raise OSError("Windows named-pipe broker is only available on Windows")
         if (not isinstance(pipe_name, str) or not pipe_name.startswith(_PIPE_PREFIX)
