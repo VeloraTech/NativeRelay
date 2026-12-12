@@ -22,6 +22,7 @@ from .linux_ipc import LinuxUnixBrokerServer, BrokerProtocolError
 from .windows_ipc import WindowsNamedPipeBrokerServer, WindowsBrokerError
 from .windows_peer_identity import WindowsNamedPipeIdentityProvider, WindowsPeerIdentityError
 from .consent import ConsentPresenter, TrustedLocalConsentBroker
+from .protected_state import ProtectedGrantStateStore
 from .grants import (
     AuditRecord,
     ConsumerIdentity,
@@ -51,6 +52,7 @@ __all__ = [
     "ConsumerIdentityProvider",
     "ConsentPresenter",
     "TrustedLocalConsentBroker",
+    "ProtectedGrantStateStore",
     "LinuxPeerIdentityProvider",
     "PeerIdentityError",
     "LinuxUnixBrokerServer",
