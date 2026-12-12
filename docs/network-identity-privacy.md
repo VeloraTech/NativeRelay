@@ -1,6 +1,6 @@
 # Network Identity and Privacy
 
-Status: privacy primitives, OS secret-store adapters, fail-closed grant policy, consent orchestration, and Linux/Windows peer-identity providers are implemented. Linux Unix-domain and Windows named-pipe IPC transports now provide strict length-prefixed request framing and derive peer identity from accepted server-side connections. The Windows pipe uses a protected DACL for the current user and LocalSystem, rejects remote clients, and reserves its first pipe instance. Both transports deliberately deny every grant because a NativeRelay-owned consent UI is not yet available. The grant manager now supports optional OS-protected state persistence, but it is not yet wired into either IPC listener. Live network-interface collection remains outstanding.
+Status: privacy primitives, OS secret-store adapters, fail-closed grant policy, consent orchestration, and Linux/Windows peer-identity providers are implemented. Linux Unix-domain and Windows named-pipe IPC transports now provide strict length-prefixed request framing and derive peer identity from accepted server-side connections. The Windows pipe uses a protected DACL for the current user and LocalSystem, rejects remote clients, and reserves its first pipe instance. A NativeRelay-owned broker host now wires the protected grant-state store and consent presenter into both IPC transports. Live network-interface collection remains outstanding.
 
 ## Permission boundary
 
@@ -58,7 +58,7 @@ peer pidfds (Linux 6.5+). The broker must pass only the server-side accepted
 socket; a requester-supplied PID is never accepted. Windows named-pipe peer
 identity resolution is implemented as a building block, and the Windows named-pipe listener now owns its server-side pipe handle.
 
-This is deliberately **not yet a complete security boundary**. The grant manager supports optional OS-protected persistence, but neither IPC listener is wired to that store yet. The state store is single-writer and requires a NativeRelay-owned broker host to serialize mutations. Both IPC transports
+This is deliberately **not yet a production-complete security boundary**. The NativeRelay broker host creates the OS-protected state store once and owns one platform listener. The listener handles one request at a time, serializing all grant mutations against the single-writer store. Both IPC transports
 own their listening endpoints and accepted server-side connections, apply
 bounded length-prefixed framing, reject caller-supplied identity fields, and
 derive peer identity from the accepted connection. The Windows pipe DACL is
