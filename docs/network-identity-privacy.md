@@ -1,7 +1,6 @@
 # Network Identity and Privacy
 
-Status: initial privacy primitives and OS secret-store adapters implemented.
-Trusted consent/grants and live network-interface collection are not yet implemented.
+Status: privacy primitives, OS secret-store adapters, and a fail-closed in-process grant policy implemented. A trusted consent broker, persistent grants, and live network-interface collection remain outstanding.
 
 ## Permission boundary
 
@@ -39,10 +38,31 @@ surface and a process/consumer identity binding. An embedded Python API alone
 cannot provide a security boundary against arbitrary code running as the same
 user.
 
-## Grant requirements
+## Consent and grant policy
 
-The raw-identity grant system is a subsequent implementation step. It must
-provide all of the following:
+`nativerelay.privacy.grants.GrantManager` now provides the central policy core:
+
+- requires both a trusted consent broker and an OS-derived consumer identity provider; otherwise it denies;
+- binds each approval to the exact consumer identity and exact request;
+- scopes grants by permission, IP/MAC kind, and optionally interface;
+- enforces a maximum 24-hour lifetime, supports one-time grants, and supports immediate revocation;
+- records metadata-only audit events; raw network values are not accepted by the audit API.
+
+This is deliberately **not yet a complete security boundary**. The current grant
+and audit stores are in-memory and do not survive restart. The repository does
+not yet contain the NativeRelay-owned trusted consent UI/broker or OS-backed
+caller identity resolver. Until those exist, production construction without
+both injected trusted components fails closed. A Python caller must never be
+allowed to supply its own identity provider, broker, or approval decision.
+
+The production broker must derive PID, executable identity, user/session, and
+process-instance data from the OS (including PID-reuse protection), then show
+consent in a NativeRelay-controlled surface. It must be isolated from the
+requesting process; an embedded Python API alone cannot enforce this boundary.
+
+## Remaining grant requirements
+
+The complete grant system must also provide all of the following:
 
 - explicit user approval, not a boolean supplied by the requesting app;
 - a named consumer and the exact `network.identity.read` permission;
