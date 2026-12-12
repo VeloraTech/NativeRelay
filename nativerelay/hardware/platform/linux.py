@@ -180,13 +180,16 @@ class LinuxHardwareAdapter(HardwareAdapter):
         """Sample aggregate CPU utilization from Linux cumulative CPU counters."""
         line = self._read_first_line("/proc/stat")
         if not line:
+            self._cpu_sampler.reset()
             return None
         fields = line.split()
         if not fields or fields[0] != "cpu" or len(fields) < 5:
+            self._cpu_sampler.reset()
             return None
         try:
             counters = [int(value) for value in fields[1:]]
         except ValueError:
+            self._cpu_sampler.reset()
             return None
         # Linux guest/guest_nice counters are already included in user/nice.
         # Count the first eight aggregate fields to avoid double-counting them.
