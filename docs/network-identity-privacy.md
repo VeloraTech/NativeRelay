@@ -58,9 +58,10 @@ identity resolution remains outstanding.
 
 This is deliberately **not yet a complete security boundary**. The current grant
 and audit stores are in-memory and do not survive restart. The repository does
-not yet contain the NativeRelay-owned trusted consent UI/broker or OS-backed
-caller identity resolver. Until those exist, production construction without
-both injected trusted components fails closed. A Python caller must never be
+not yet contain the NativeRelay-owned trusted consent UI/broker that owns the
+IPC endpoints and wires these platform identity providers into the grant
+manager. Until that trusted broker exists, production construction without
+both trusted components fails closed. A Python caller must never be
 allowed to supply its own identity provider, broker, or approval decision.
 
 The production broker must derive PID, executable identity, user/session, and
