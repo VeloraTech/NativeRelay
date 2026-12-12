@@ -18,6 +18,7 @@ from .network_identity import (
     SecretStore,
 )
 from .linux_peer_identity import LinuxPeerIdentityProvider, PeerIdentityError
+from .windows_peer_identity import WindowsNamedPipeIdentityProvider, WindowsPeerIdentityError
 from .grants import (
     AuditRecord,
     ConsumerIdentity,
@@ -47,4 +48,6 @@ __all__ = [
     "ConsumerIdentityProvider",
     "LinuxPeerIdentityProvider",
     "PeerIdentityError",
+    "WindowsNamedPipeIdentityProvider",
+    "WindowsPeerIdentityError",
 ]
