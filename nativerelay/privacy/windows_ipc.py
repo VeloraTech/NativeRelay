@@ -7,7 +7,6 @@ only source of client identity; no PID or app identity is accepted on wire.
 from __future__ import annotations
 
 import ctypes
-import json
 import sys
 import threading
 import time
@@ -24,7 +23,7 @@ from .consent import TrustedLocalConsentBroker
 from .grants import GrantManager
 from .windows_peer_identity import WindowsNamedPipeIdentityProvider
 
-_PIPE_PREFIX = r"\\.\pipe\"
+_PIPE_PREFIX = chr(92) * 2 + "." + chr(92) + "pipe" + chr(92)
 _DEFAULT_PIPE_NAME = _PIPE_PREFIX + "NativeRelay.NetworkIdentity.v1"
 _PIPE_ACCESS_DUPLEX = 0x00000003
 _FILE_FLAG_FIRST_PIPE_INSTANCE = 0x00080000
@@ -270,7 +269,7 @@ class WindowsNamedPipeBrokerServer:
             handle = kernel32.CreateNamedPipeW(
                 self._pipe_name,
                 _PIPE_ACCESS_DUPLEX | _FILE_FLAG_FIRST_PIPE_INSTANCE,
-                mode, 1, MAX_MESSAGE_BYTES, MAX_MESSAGE_BYTES, 0,
+                mode, 1, MAX_MESSAGE_BYTES + 4, MAX_MESSAGE_BYTES + 4, 0,
                 ctypes.byref(attributes),
             )
             if handle == _INVALID_HANDLE_VALUE or not handle:
