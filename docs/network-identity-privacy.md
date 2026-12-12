@@ -32,11 +32,10 @@ or in-memory production fallback.
 ## Identity and threat model
 
 An `app_id` is currently a key namespace, not proof of the caller's identity.
-A caller-supplied identifier must never be treated as authentication. Before
-raw-identity grants are enabled, NativeRelay needs a trusted local consent
-surface and a process/consumer identity binding. An embedded Python API alone
-cannot provide a security boundary against arbitrary code running as the same
-user.
+A caller-supplied identifier must never be treated as authentication. The
+broker binds consent to an OS-derived executable/process identity and an exact
+request. An embedded Python API alone cannot provide a security boundary
+against arbitrary code running as the same user.
 
 ## Consent and grant policy
 
@@ -94,20 +93,23 @@ same-user UI spoofing or a compromised user session is in scope.
 
 ## Protected grant persistence
 
-`nativerelay.privacy.protected_state.ProtectedGrantStateStore` stores the grant-state payload as a secret through the OS-backed `SecretStore` adapter. The payload is versioned, size-bounded, schema-checked, and verified after writes. `GrantManager` can restore and persist grant scope, process identity, expiry, one-time-use state, revocation, and a bounded metadata-only audit trail. It does not persist raw IP/MAC values. Corrupt state or unavailable protected storage must fail closed. This is currently an optional manager dependency and has not yet been connected to the IPC listeners; a single NativeRelay-owned broker process must serialize all mutations.
+`nativerelay.privacy.protected_state.ProtectedGrantStateStore` stores the grant-state payload as a secret through the OS-backed `SecretStore` adapter. The payload is versioned, size-bounded, schema-checked, and verified after writes. `GrantManager` can restore and persist grant scope, process identity, expiry, one-time-use state, revocation, and a bounded metadata-only audit trail. It does not persist raw IP/MAC values. Corrupt state or unavailable protected storage must fail closed. The NativeRelay broker host now passes this store to both IPC listeners. Each listener processes one request at a time, preserving the store's single-writer contract.
 
-## Remaining grant requirements
+## Remaining security work
 
-The complete grant system must also provide all of the following:
+The broker now implements explicit approval, OS-derived consumer identity,
+least-privilege request scope, bounded expiry, one-time grants, revocation,
+metadata-only audit and OS-protected grant-state persistence. Remaining work:
 
-- explicit user approval, not a boolean supplied by the requesting app;
-- a named consumer and the exact `network.identity.read` permission;
-- least-privilege scope (specific interface and identifier kinds where possible);
-- bounded expiry and one-time grants where requested;
-- immediate revocation;
-- no raw identifiers in logs, audit records, exceptions or persisted grant data;
-- OS-protected storage for per-consumer HMAC keys; optional protected grant-state storage is implemented but still needs broker-host integration;
-- fail-closed behavior when secure storage or consent cannot be established.
+- replace or augment the Tk desktop dialog with a platform-authenticated
+  consent surface where protection against same-user UI spoofing is required;
+- install and harden the broker lifecycle, and authenticate the broker host
+  against same-user process substitution;
+- add the raw network-interface collector and enforce grant authorization at
+  the only code path capable of returning raw identifiers (not yet implemented);
+- validate Linux and Windows in real interactive user sessions, and validate
+  macOS Keychain/IPC only after macOS support is added;
+- retain OS-protected per-consumer HMAC keys and fail closed on storage errors.
 
 MCP and other transports must call the same authorization layer; they must not
 implement a parallel permission check or bypass it.
