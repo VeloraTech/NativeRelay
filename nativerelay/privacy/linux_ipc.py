@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import socket
+import struct
 import stat
 import sys
 import threading
@@ -17,6 +18,8 @@ from pathlib import Path
 from .consent import TrustedLocalConsentBroker
 from .grants import GrantManager, NetworkIdentityRequest
 from .linux_peer_identity import LinuxPeerIdentityProvider
+
+_SOCKET_TIMEOUT_SECONDS = 3.0
 
 from .broker_protocol import (
     MAX_MESSAGE_BYTES as _MAX_MESSAGE_BYTES,
