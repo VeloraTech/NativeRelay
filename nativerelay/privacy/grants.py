@@ -280,7 +280,7 @@ class GrantManager:
         with self._lock:
             grant = self._grants.get(grant_id)
             reason = self._denial_reason(
-                grant, identity, permission, next(iter(kinds)), None, self._clock()
+                grant, identity, permission, next(iter(kinds)), next(iter(interfaces), None), self._clock()
             )
             if reason is None and grant is not None:
                 if not kinds.issubset(grant.request.kinds):
