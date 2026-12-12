@@ -87,7 +87,7 @@ def encode_response(*, granted: bool, grant_id: str | None = None, reason: str) 
         "grant_id": grant_id if granted else None,
         "reason": reason,
     }, separators=(",", ":"), sort_keys=True).encode("utf-8")
-    return struct.pack("!I", len(body)) + body
+    return body
 
 
 def _read_exact(connection: socket.socket, count: int) -> bytes:
