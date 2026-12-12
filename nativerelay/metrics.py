@@ -20,6 +20,11 @@ class CpuUsageSampler:
         with self._lock:
             return self._previous is not None
 
+    def reset(self):
+        """Discard the CPU counter baseline after a source read fails."""
+        with self._lock:
+            self._previous = None
+
     def sample(self, total: int, idle: int) -> float | None:
         if not isinstance(total, int) or not isinstance(idle, int):
             return None
