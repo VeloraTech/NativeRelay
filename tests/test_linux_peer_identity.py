@@ -1,5 +1,5 @@
 """Linux IPC peer identity resolver tests."""
-import socket
+import inspect
 import sys
 import unittest
 from unittest.mock import Mock
@@ -23,7 +23,17 @@ class LinuxPeerIdentityProviderTests(unittest.TestCase):
             provider.identify()
 
     def test_never_accepts_a_caller_supplied_pid(self):
-        self.assertNotIn("pid", LinuxPeerIdentityProvider.identify.__annotations__)
+        self.assertEqual(
+            tuple(inspect.signature(LinuxPeerIdentityProvider.identify).parameters),
+            ("self",),
+        )
+
+    def test_malformed_kernel_credentials_fail_closed(self):
+        peer = Mock()
+        peer.getsockopt.return_value = b""
+        provider = LinuxPeerIdentityProvider(peer)
+        with self.assertRaises(PeerIdentityError):
+            provider.identify()
 
 
 if __name__ == "__main__":
