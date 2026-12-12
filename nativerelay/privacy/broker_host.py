@@ -10,7 +10,7 @@ import platform
 import signal
 import sys
 
-from .consent import TkConsentPresenter
+from .platform_consent import create_platform_consent_presenter
 from .protected_state import ProtectedGrantStateStore
 from .secret_store import create_platform_secret_store
 from .linux_ipc import LinuxUnixBrokerServer
@@ -22,7 +22,7 @@ def _build_server():
     state_store = ProtectedGrantStateStore(secret_store)
     # Validate vault availability and any restored payload before binding IPC.
     state_store.load()
-    presenter = TkConsentPresenter()
+    presenter = create_platform_consent_presenter()
     # Do not expose a listener if this session cannot display NativeRelay UI.
     presenter.preflight()
     system = platform.system()
