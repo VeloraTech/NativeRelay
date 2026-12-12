@@ -19,6 +19,7 @@ from .linux_peer_identity import LinuxPeerIdentityProvider
 from .broker_protocol import (
     MAX_MESSAGE_BYTES as _MAX_MESSAGE_BYTES,
     BrokerProtocolError,
+    decode_request,
     encode_response,
 )
 
