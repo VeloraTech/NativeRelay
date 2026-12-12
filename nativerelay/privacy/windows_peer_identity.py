@@ -73,7 +73,7 @@ class WindowsNamedPipeIdentityProvider:
         if not kernel32.GetNamedPipeClientProcessId(self._pipe, ctypes.byref(client_pid)):
             raise self._error("GetNamedPipeClientProcessId")
 
-        process = kernel32.OpenProcess(0x1000, False, client_pid.value)  # QUERY_LIMITED_INFORMATION
+        process = kernel32.OpenProcess(0x1400, False, client_pid.value)  # QUERY_INFORMATION | QUERY_LIMITED_INFORMATION
         if not process:
             raise self._error("OpenProcess")
         token = wintypes.HANDLE()
