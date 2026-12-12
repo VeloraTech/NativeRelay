@@ -1,6 +1,6 @@
 # Network Identity and Privacy
 
-Status: privacy primitives, OS secret-store adapters, and a fail-closed in-process grant policy implemented. Consent orchestration and platform peer-identity providers are implemented. The NativeRelay-owned consent UI, IPC listener, persistent grants, and live network-interface collection remain outstanding.
+Status: privacy primitives, OS secret-store adapters, fail-closed grant policy, consent orchestration, and Linux/Windows peer-identity providers are implemented. A Linux Unix-domain IPC transport now provides strict length-prefixed request framing and a private per-user socket. It deliberately denies every grant because a NativeRelay-owned consent UI is not yet available. Windows named-pipe IPC hosting, persistent grants, and live network-interface collection remain outstanding.
 
 ## Permission boundary
 
@@ -56,7 +56,7 @@ to pin the exact peer process while resolving its executable hash, UID, and
 process-instance metadata. It fails closed when the kernel does not support
 peer pidfds (Linux 6.5+). The broker must pass only the server-side accepted
 socket; a requester-supplied PID is never accepted. Windows named-pipe peer
-identity resolution remains outstanding.
+identity resolution is implemented as a building block; a Windows named-pipe broker listener is not yet implemented.
 
 This is deliberately **not yet a complete security boundary**. The current grant
 and audit stores are in-memory and do not survive restart. The consent orchestration class exists, but the repository does not yet
