@@ -1,6 +1,6 @@
 # Network Identity and Privacy
 
-Status: privacy primitives, OS secret-store adapters, and a fail-closed in-process grant policy implemented. A trusted consent broker, persistent grants, and live network-interface collection remain outstanding.
+Status: privacy primitives, OS secret-store adapters, and a fail-closed in-process grant policy implemented. Consent orchestration and platform peer-identity providers are implemented. The NativeRelay-owned consent UI, IPC listener, persistent grants, and live network-interface collection remain outstanding.
 
 ## Permission boundary
 
@@ -40,7 +40,9 @@ user.
 
 ## Consent and grant policy
 
-`nativerelay.privacy.grants.GrantManager` now provides the central policy core:
+`nativerelay.privacy.grants.GrantManager` provides the central policy core, and
+`nativerelay.privacy.consent.TrustedLocalConsentBroker` binds a UI decision to a
+freshly observed peer identity and exact request:
 
 - requires both a trusted consent broker and an OS-derived consumer identity provider; otherwise it denies;
 - binds each approval to the exact consumer identity and exact request;
@@ -57,16 +59,19 @@ socket; a requester-supplied PID is never accepted. Windows named-pipe peer
 identity resolution remains outstanding.
 
 This is deliberately **not yet a complete security boundary**. The current grant
-and audit stores are in-memory and do not survive restart. The repository does
-not yet contain the NativeRelay-owned trusted consent UI/broker that owns the
-IPC endpoints and wires these platform identity providers into the grant
-manager. Until that trusted broker exists, production construction without
-both trusted components fails closed. A Python caller must never be
+and audit stores are in-memory and do not survive restart. The consent orchestration class exists, but the repository does not yet
+contain the NativeRelay-owned consent UI or IPC listener that owns accepted
+connections and wires these platform identity providers into the grant
+manager. The current presenter is an interface only; there is no production
+presenter. Until the trusted host and UI exist, production raw-identity access
+must remain disabled. A Python caller must never be
 allowed to supply its own identity provider, broker, or approval decision.
 
-The production broker must derive PID, executable identity, user/session, and
-process-instance data from the OS (including PID-reuse protection), then show
-consent in a NativeRelay-controlled surface. Linux has a peer-identity provider
+The production broker must own the IPC listener, derive PID, executable
+identity, user/session, and process-instance data from the OS (including
+PID-reuse protection), then show consent in a NativeRelay-controlled surface.
+The consent coordinator denies when no presenter exists or identity cannot be
+revalidated. Linux has a peer-identity provider
 for this broker; Windows has a named-pipe identity provider. Both providers are building blocks only; the trusted broker must own the accepted server-side IPC handle and prevent requesters from constructing or replacing the identity provider. It must be isolated from the
 requesting process; an embedded Python API alone cannot enforce this boundary.
 
