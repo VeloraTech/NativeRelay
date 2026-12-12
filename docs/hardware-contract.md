@@ -24,7 +24,11 @@ from nativerelay.hardware import (
 
 provider = get_provider_info()
 profile = get_hardware_profile()
+# get_resource_snapshot() waits for first valid interval-based readings by default.
 snapshot = get_resource_snapshot()
+
+# Opt out when the caller wants an immediate, explicitly partial snapshot.
+partial = get_resource_snapshot(wait_until_ready=False)
 ```
 
 ### `get_provider_info() -> ProviderInfo`
@@ -48,6 +52,25 @@ Collects a static hardware profile on demand. It includes OS, CPU, memory, GPU a
 Collects dynamic metrics on demand: CPU and memory use, disk and network throughput, battery state, and temperature when a supported thermal sensor is exposed.
 
 The resource snapshot is separate from the static profile. It is not a background polling service.
+
+By default, `get_resource_snapshot()` waits for metrics that need a counter baseline
+(CPU utilization, disk throughput and network throughput) to produce their first
+valid interval reading. The default timeout is 3 seconds; if a metric remains in
+the initializing state, the call raises `TimeoutError` rather than returning an
+unmarked null. Pass `wait_until_ready=False` to return immediately.
+
+Every snapshot includes `metric_availability`, keyed by metric field name, and
+a boolean `ready`. A null metric is therefore distinguishable as
+`initializing`, `unavailable`, `unsupported`, `permission_denied`, or
+`not_applicable`. A metric with a value is marked `available` (or
+`estimated` / `stale` when applicable). The snapshot's top-level
+`availability` describes overall collection, while `ready` specifically
+means no metric is still waiting for its first valid sample.
+
+The default wait is synchronous and performs additional native samples; it
+does not start a background service or retain a history of readings. Static
+hardware profile collection does not use interval counters and remains an
+on-demand operation.
 
 ## Temperature semantics
 
@@ -73,7 +96,7 @@ Every `ResourceSnapshot` includes `schema_version`. It versions the JSON structu
 - Percentages are 0–100.
 - Timestamps are ISO-8601 with timezone offset.
 - `null` means unavailable; empty arrays mean no devices/zones were reported. Unknown values are never represented as zero.
-- Availability states: `available`, `unavailable`, `unsupported`, `permission_denied`, `not_applicable`, `estimated`, `error`.
+- Availability states: `available`, `initializing`, `unavailable`, `unsupported`, `permission_denied`, `not_applicable`, `estimated`, `stale`, `error`.
 
 ## Privacy and behavior
 
