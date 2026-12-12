@@ -143,6 +143,25 @@ class SerializationTests(unittest.TestCase):
         self.assertEqual(data["cpu_usage_percent"], 23.5)
         self.assertEqual(data["battery_charging"], False)
         self.assertEqual(data["availability"], "available")
+        self.assertTrue(data["ready"])
+        self.assertEqual(data["metric_availability"]["cpu_usage_percent"], "available")
+
+    def test_initializing_metrics_are_explicit_and_snapshot_is_not_ready(self):
+        snap = ResourceSnapshot(
+            metric_availability={"cpu_usage_percent": Availability.INITIALIZING}
+        )
+        data = json.loads(snap.to_json())
+        self.assertFalse(snap.is_ready)
+        self.assertFalse(data["ready"])
+        self.assertEqual(data["metric_availability"]["cpu_usage_percent"], "initializing")
+        self.assertEqual(data["metric_availability"]["memory_usage_bytes"], "unavailable")
+
+    def test_snapshot_rejects_value_marked_initializing(self):
+        with self.assertRaises(ValueError):
+            ResourceSnapshot(
+                cpu_usage_percent=12.0,
+                metric_availability={"cpu_usage_percent": Availability.INITIALIZING},
+            )
 
     def test_provider_info_round_trip(self):
         info = ProviderInfo()
@@ -225,6 +244,73 @@ class ContractOperationTests(unittest.TestCase):
         contract = HardwareContract()
         with self.assertRaises(ValueError):
             contract.register_adapter("", HardwareAdapter())
+
+    def test_resource_snapshot_waits_for_initial_samples_by_default(self):
+        class WarmingAdapter(HardwareAdapter):
+            def __init__(self):
+                self.calls = 0
+
+            def get_hardware_profile(self):
+                raise NotImplementedError
+
+            def get_resource_snapshot(self):
+                self.calls += 1
+                if self.calls == 1:
+                    return ResourceSnapshot(
+                        metric_availability={
+                            "cpu_usage_percent": Availability.INITIALIZING
+                        }
+                    )
+                return ResourceSnapshot(cpu_usage_percent=17.5)
+
+        adapter = WarmingAdapter()
+        contract = HardwareContract({"fake": adapter})
+        snapshot = contract.get_resource_snapshot(
+            platform="fake", timeout=1.0, poll_interval=0.001
+        )
+        self.assertTrue(snapshot.is_ready)
+        self.assertEqual(snapshot.cpu_usage_percent, 17.5)
+        self.assertEqual(adapter.calls, 2)
+
+    def test_resource_snapshot_can_return_initializing_state_without_waiting(self):
+        class WarmingAdapter(HardwareAdapter):
+            def get_hardware_profile(self):
+                raise NotImplementedError
+
+            def get_resource_snapshot(self):
+                return ResourceSnapshot(
+                    metric_availability={
+                        "cpu_usage_percent": Availability.INITIALIZING
+                    }
+                )
+
+        contract = HardwareContract({"fake": WarmingAdapter()})
+        snapshot = contract.get_resource_snapshot(
+            platform="fake", wait_until_ready=False
+        )
+        self.assertFalse(snapshot.is_ready)
+        self.assertEqual(
+            snapshot.metric_availability["cpu_usage_percent"],
+            Availability.INITIALIZING,
+        )
+
+    def test_resource_snapshot_readiness_timeout_is_explicit(self):
+        class WarmingAdapter(HardwareAdapter):
+            def get_hardware_profile(self):
+                raise NotImplementedError
+
+            def get_resource_snapshot(self):
+                return ResourceSnapshot(
+                    metric_availability={
+                        "cpu_usage_percent": Availability.INITIALIZING
+                    }
+                )
+
+        contract = HardwareContract({"fake": WarmingAdapter()})
+        with self.assertRaisesRegex(TimeoutError, "cpu_usage_percent"):
+            contract.get_resource_snapshot(
+                platform="fake", timeout=0, poll_interval=0.001
+            )
 
 
 class FixtureTests(unittest.TestCase):
