@@ -146,6 +146,12 @@ class GrantManagerTests(unittest.TestCase):
             NetworkIdentityRequest(kinds=frozenset({"hostname"}))
         with self.assertRaises(ValueError):
             NetworkIdentityRequest(ttl_seconds=0)
+        with self.assertRaises(ValueError):
+            NetworkIdentityRequest(ttl_seconds=1.5)
+        with self.assertRaises(ValueError):
+            NetworkIdentityRequest(kinds="ip")
+        with self.assertRaises(ValueError):
+            NetworkIdentityRequest(interfaces="wlan0")
 
 
 if __name__ == "__main__":
