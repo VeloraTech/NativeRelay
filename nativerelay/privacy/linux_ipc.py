@@ -16,17 +16,17 @@ import threading
 from pathlib import Path
 
 from .consent import TrustedLocalConsentBroker
-from .grants import GrantManager, NetworkIdentityRequest
+from .grants import GrantManager
 from .linux_peer_identity import LinuxPeerIdentityProvider
-
-_SOCKET_TIMEOUT_SECONDS = 3.0
-
 from .broker_protocol import (
     MAX_MESSAGE_BYTES as _MAX_MESSAGE_BYTES,
     BrokerProtocolError,
     decode_request,
     encode_response,
 )
+
+_SOCKET_TIMEOUT_SECONDS = 3.0
+
 
 def _read_exact(connection: socket.socket, count: int) -> bytes:
     chunks = bytearray()
