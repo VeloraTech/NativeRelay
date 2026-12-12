@@ -22,6 +22,13 @@ from .linux_ipc import LinuxUnixBrokerServer, BrokerProtocolError
 from .windows_ipc import WindowsNamedPipeBrokerServer, WindowsBrokerError
 from .windows_peer_identity import WindowsNamedPipeIdentityProvider, WindowsPeerIdentityError
 from .consent import ConsentPresenter, TkConsentPresenter, TrustedLocalConsentBroker
+from .platform_consent import (
+    PolkitConsentPresenter, WindowsSecureCredentialPresenter,
+    PlatformConsentUnavailable, create_platform_consent_presenter,
+)
+from .native_network_identity import (
+    NetworkIdentityCollectionError, collect_network_identity,
+)
 from .protected_state import ProtectedGrantStateStore
 from .grants import (
     AuditRecord,
