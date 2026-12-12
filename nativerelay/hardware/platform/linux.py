@@ -135,12 +135,12 @@ class LinuxHardwareAdapter(HardwareAdapter):
             ),
             "battery_charge_percent": (
                 Availability.AVAILABLE if battery_charge is not None else
-                Availability.NOT_APPLICABLE if not power.battery or not power.battery.present else
+                Availability.NOT_APPLICABLE if not power.battery or not getattr(power.battery, "present", True) else
                 Availability.UNAVAILABLE
             ),
             "battery_charging": (
                 Availability.AVAILABLE if battery_charging is not None else
-                Availability.NOT_APPLICABLE if not power.battery or not power.battery.present else
+                Availability.NOT_APPLICABLE if not power.battery or not getattr(power.battery, "present", True) else
                 Availability.UNAVAILABLE
             ),
             "temperature_celsius": (
