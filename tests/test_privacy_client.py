@@ -1,0 +1,44 @@
+"""Tests for the public local broker client helpers."""
+import json
+import unittest
+from unittest.mock import patch
+
+from nativerelay.privacy import client
+
+
+class BrokerClientTests(unittest.TestCase):
+    @patch("nativerelay.privacy.client._exchange")
+    def test_grant_request_requires_broker_approval(self, exchange):
+        exchange.return_value = {"version": 1, "granted": True, "grant_id": "a" * 32}
+        grant = client.request_network_identity_grant(kinds=("ip",), ttl_seconds=60)
+        self.assertEqual(grant, "a" * 32)
+        request = json.loads(exchange.call_args.args[0])
+        self.assertEqual(request["operation"], "request_grant")
+        self.assertTrue(request["one_time"])
+
+    @patch("nativerelay.privacy.client._exchange")
+    def test_raw_identity_client_returns_only_successful_broker_response(self, exchange):
+        exchange.return_value = {
+            "version": 1, "granted": True,
+            "identities": [{"interface": "wlan0", "ip": ["192.0.2.8"]}],
+        }
+        result = client.read_network_identity("b" * 32, kinds=("ip",))
+        self.assertEqual(result[0]["ip"], ["192.0.2.8"])
+        request = json.loads(exchange.call_args.args[0])
+        self.assertEqual(request["operation"], "read_identity")
+
+    @patch("nativerelay.privacy.client._exchange")
+    def test_denial_never_returns_raw_identity(self, exchange):
+        exchange.return_value = {"version": 1, "granted": False, "reason": "grant_authorization_denied"}
+        with self.assertRaises(client.BrokerClientError):
+            client.read_network_identity("c" * 32)
+    
+    @patch("nativerelay.privacy.client._exchange")
+    def test_grant_denial_does_not_return_identifier(self, exchange):
+        exchange.return_value = {"version": 1, "granted": False, "reason": "consent_or_storage_denied"}
+        with self.assertRaises(client.BrokerClientError):
+            client.request_network_identity_grant()
+
+
+if __name__ == "__main__":
+    unittest.main()
