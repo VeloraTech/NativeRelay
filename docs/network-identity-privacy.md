@@ -66,7 +66,7 @@ allowed to supply its own identity provider, broker, or approval decision.
 The production broker must derive PID, executable identity, user/session, and
 process-instance data from the OS (including PID-reuse protection), then show
 consent in a NativeRelay-controlled surface. Linux has a peer-identity provider
-for this broker; Windows still needs a named-pipe identity provider. It must be isolated from the
+for this broker; Windows has a named-pipe identity provider. Both providers are building blocks only; the trusted broker must own the accepted server-side IPC handle and prevent requesters from constructing or replacing the identity provider. It must be isolated from the
 requesting process; an embedded Python API alone cannot enforce this boundary.
 
 ## Remaining grant requirements
