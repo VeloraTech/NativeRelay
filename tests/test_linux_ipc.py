@@ -79,6 +79,20 @@ class LinuxBrokerProtocolTests(unittest.TestCase):
         with self.assertRaises(BrokerProtocolError):
             decode_request(b"")
 
+
+    def test_read_identity_request_requires_grant_id_and_exact_schema(self):
+        from nativerelay.privacy.broker_protocol import NetworkIdentityReadRequest
+        payload = json.dumps({
+            "version": 1, "operation": "read_identity",
+            "grant_id": "a" * 32, "kinds": ["ip", "mac"],
+            "interfaces": ["wlan0"],
+        }).encode()
+        request = decode_request(payload)
+        self.assertIsInstance(request, NetworkIdentityReadRequest)
+        self.assertEqual(request.kinds, frozenset({"ip", "mac"}))
+        with self.assertRaises(BrokerProtocolError):
+            decode_request(payload.replace(b'"grant_id"', b'"pid"'))
+
     def test_response_contains_only_metadata(self):
         response = encode_response(granted=False, reason="trusted_consent_unavailable")
         self.assertNotIn(b"192.0.2.", response)
