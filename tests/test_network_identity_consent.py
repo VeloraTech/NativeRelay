@@ -82,6 +82,43 @@ class TrustedLocalConsentBrokerTests(unittest.TestCase):
         )
         self.assertFalse(broker.request_consent(IDENTITY, self.request).approved)
 
+
+    def test_peer_is_revalidated_after_user_interaction(self):
+        other = ConsumerIdentity(
+            consumer_id="app:reused", pid=43, user_id="uid:1000",
+            executable="/usr/bin/reused", executable_sha256="d" * 64,
+            process_instance="boot:test/pid:43/start:101",
+        )
+        class ChangingIdentityProvider:
+            def __init__(self):
+                self.calls = 0
+            def identify(self):
+                self.calls += 1
+                return IDENTITY if self.calls == 1 else other
+
+        presenter = Presenter(True)
+        provider = ChangingIdentityProvider()
+        broker = TrustedLocalConsentBroker(identity_provider=provider, presenter=presenter)
+        decision = broker.request_consent(IDENTITY, self.request)
+        self.assertFalse(decision.approved)
+        self.assertEqual(provider.calls, 2)
+        self.assertEqual(len(presenter.calls), 1)
+
+    def test_identity_provider_failure_after_prompt_denies(self):
+        class ExitingPeerProvider:
+            def __init__(self):
+                self.calls = 0
+            def identify(self):
+                self.calls += 1
+                if self.calls == 1:
+                    return IDENTITY
+                raise OSError("peer exited")
+
+        broker = TrustedLocalConsentBroker(
+            identity_provider=ExitingPeerProvider(), presenter=Presenter(True)
+        )
+        self.assertFalse(broker.request_consent(IDENTITY, self.request).approved)
+
     def test_non_boolean_presenter_result_denies(self):
         broker = TrustedLocalConsentBroker(
             identity_provider=IdentityProvider(), presenter=type(
