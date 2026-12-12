@@ -20,6 +20,8 @@ from .windows_ipc import WindowsNamedPipeBrokerServer
 def _build_server():
     secret_store = create_platform_secret_store()
     state_store = ProtectedGrantStateStore(secret_store)
+    # Validate vault availability and any restored payload before binding IPC.
+    state_store.load()
     presenter = TkConsentPresenter()
     # Do not expose a listener if this session cannot display NativeRelay UI.
     presenter.preflight()
