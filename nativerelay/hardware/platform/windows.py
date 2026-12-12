@@ -609,8 +609,10 @@ class WindowsHardwareAdapter(HardwareAdapter):
                 ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)
             )
         except (AttributeError, OSError):
+            self._cpu_sampler.reset()
             return None
         if not ok:
+            self._cpu_sampler.reset()
             return None
         idle_ticks = idle.as_int()
         kernel_ticks = kernel.as_int()
