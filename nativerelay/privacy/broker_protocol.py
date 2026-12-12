@@ -2,19 +2,32 @@
 from __future__ import annotations
 
 import json
+import re
 import struct
+from dataclasses import dataclass
 from typing import Any
 
 PROTOCOL_VERSION = 1
 MAX_MESSAGE_BYTES = 4096
-ALLOWED_REQUEST_FIELDS = frozenset({
+_GRANT_FIELDS = frozenset({
     "version", "operation", "permission", "kinds", "interfaces",
     "ttl_seconds", "one_time",
 })
+_READ_FIELDS = frozenset({
+    "version", "operation", "grant_id", "kinds", "interfaces",
+})
+_GRANT_ID = re.compile(r"^[0-9a-f]{32}$")
 
 
 class BrokerProtocolError(ValueError):
     """A malformed or unsupported local broker message."""
+
+
+@dataclass(frozen=True)
+class NetworkIdentityReadRequest:
+    grant_id: str
+    kinds: frozenset[str]
+    interfaces: frozenset[str]
 
 
 def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -36,42 +49,74 @@ def decode_request(payload: bytes):
         data = json.loads(payload.decode("utf-8"), object_pairs_hook=_reject_duplicate_keys)
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         raise BrokerProtocolError("invalid JSON request") from exc
-    if not isinstance(data, dict) or set(data) != ALLOWED_REQUEST_FIELDS:
-        raise BrokerProtocolError("request fields do not match protocol")
-    if type(data["version"]) is not int or data["version"] != PROTOCOL_VERSION:
+    if not isinstance(data, dict):
+        raise BrokerProtocolError("request must be an object")
+    if type(data.get("version")) is not int or data["version"] != PROTOCOL_VERSION:
         raise BrokerProtocolError("unsupported protocol version")
-    if data["operation"] != "request_grant":
-        raise BrokerProtocolError("unsupported operation")
-    if not isinstance(data["permission"], str):
-        raise BrokerProtocolError("permission must be a string")
-    if not isinstance(data["kinds"], list) or not all(type(v) is str for v in data["kinds"]):
-        raise BrokerProtocolError("kinds must be a list of strings")
-    if not isinstance(data["interfaces"], list) or not all(type(v) is str for v in data["interfaces"]):
-        raise BrokerProtocolError("interfaces must be a list of strings")
-    if type(data["ttl_seconds"]) is not int:
-        raise BrokerProtocolError("ttl_seconds must be an integer")
-    if type(data["one_time"]) is not bool:
-        raise BrokerProtocolError("one_time must be a boolean")
-    try:
-        return NetworkIdentityRequest(
-            permission=data["permission"],
-            kinds=frozenset(data["kinds"]),
-            interfaces=frozenset(data["interfaces"]),
-            ttl_seconds=data["ttl_seconds"],
-            one_time=data["one_time"],
-        )
-    except (TypeError, ValueError) as exc:
-        raise BrokerProtocolError("invalid grant scope") from exc
+
+    if data.get("operation") == "request_grant":
+        if set(data) != _GRANT_FIELDS:
+            raise BrokerProtocolError("grant request fields do not match protocol")
+        if not isinstance(data["permission"], str):
+            raise BrokerProtocolError("permission must be a string")
+        if not isinstance(data["kinds"], list) or not all(type(v) is str for v in data["kinds"]):
+            raise BrokerProtocolError("kinds must be a list of strings")
+        if not isinstance(data["interfaces"], list) or not all(type(v) is str for v in data["interfaces"]):
+            raise BrokerProtocolError("interfaces must be a list of strings")
+        if type(data["ttl_seconds"]) is not int or type(data["one_time"]) is not bool:
+            raise BrokerProtocolError("invalid grant lifetime or use limit")
+        try:
+            return NetworkIdentityRequest(
+                permission=data["permission"],
+                kinds=frozenset(data["kinds"]),
+                interfaces=frozenset(data["interfaces"]),
+                ttl_seconds=data["ttl_seconds"],
+                one_time=data["one_time"],
+            )
+        except (TypeError, ValueError) as exc:
+            raise BrokerProtocolError("invalid grant scope") from exc
+
+    if data.get("operation") == "read_identity":
+        if set(data) != _READ_FIELDS:
+            raise BrokerProtocolError("identity read fields do not match protocol")
+        grant_id = data["grant_id"]
+        if not isinstance(grant_id, str) or not _GRANT_ID.fullmatch(grant_id):
+            raise BrokerProtocolError("invalid grant identifier")
+        if (not isinstance(data["kinds"], list)
+                or not data["kinds"] or not all(type(v) is str for v in data["kinds"])
+                or not isinstance(data["interfaces"], list)
+                or not all(type(v) is str for v in data["interfaces"])):
+            raise BrokerProtocolError("invalid identity read scope")
+        kinds, interfaces = frozenset(data["kinds"]), frozenset(data["interfaces"])
+        if not kinds.issubset({"ip", "mac"}) or not kinds:
+            raise BrokerProtocolError("invalid identifier kinds")
+        if len(interfaces) != len(data["interfaces"]) or any(not x or len(x) > 128 for x in interfaces):
+            raise BrokerProtocolError("invalid interface names")
+        return NetworkIdentityReadRequest(grant_id, kinds, interfaces)
+
+    raise BrokerProtocolError("unsupported operation")
 
 
 def encode_response(*, granted: bool, grant_id: str | None = None, reason: str) -> bytes:
-    """Encode metadata only; raw network identifiers never cross this protocol."""
+    """Encode metadata only; raw network identifiers never enter this response."""
     return json.dumps({
         "version": PROTOCOL_VERSION,
         "granted": bool(granted),
         "grant_id": grant_id if granted else None,
         "reason": reason,
     }, separators=(",", ":"), sort_keys=True).encode("utf-8")
+
+
+def encode_identity_response(identities: list[dict[str, object]]) -> bytes:
+    """Encode raw values only after the broker has consumed a matching grant."""
+    payload = json.dumps({
+        "version": PROTOCOL_VERSION,
+        "granted": True,
+        "identities": identities,
+    }, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    if not payload or len(payload) > MAX_MESSAGE_BYTES:
+        raise BrokerProtocolError("authorized identity response exceeds the protocol limit")
+    return payload
 
 
 def frame(payload: bytes) -> bytes:
