@@ -49,6 +49,11 @@ class PolkitConsentPresenter:
     def present(self, identity: ConsumerIdentity, request: NetworkIdentityRequest) -> bool:
         if identity.pid <= 0 or not identity.user_id.startswith("uid:"):
             return False
+        try:
+            if int(identity.user_id.removeprefix("uid:")) != os.getuid():
+                return False
+        except (ValueError, AttributeError):
+            return False
         # Polkit obtains the process subject from the kernel, not from a UI value.
         # The active desktop's registered Polkit agent renders the authentication UI.
         command = [
@@ -106,7 +111,7 @@ class WindowsSecureCredentialPresenter:
         ctypes.WinDLL("advapi32.dll", use_last_error=True)
 
     def present(self, identity: ConsumerIdentity, request: NetworkIdentityRequest) -> bool:
-        if not identity.user_id.startswith("sid:"):
+        if not identity.user_id.startswith("sid:") or "/session:" not in identity.user_id:
             return False
         credui = ctypes.WinDLL("credui.dll", use_last_error=True)
         advapi = ctypes.WinDLL("advapi32.dll", use_last_error=True)
@@ -146,6 +151,10 @@ class WindowsSecureCredentialPresenter:
         advapi.ConvertSidToStringSidW.restype = wintypes.BOOL
         kernel.CloseHandle.argtypes = [wintypes.HANDLE]
         kernel.CloseHandle.restype = wintypes.BOOL
+        kernel.GetCurrentProcessId.argtypes = []
+        kernel.GetCurrentProcessId.restype = wintypes.DWORD
+        kernel.ProcessIdToSessionId.argtypes = [wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+        kernel.ProcessIdToSessionId.restype = wintypes.BOOL
         kernel.LocalFree.argtypes = [wintypes.HLOCAL]
         kernel.LocalFree.restype = wintypes.HLOCAL
 
@@ -216,9 +225,14 @@ class WindowsSecureCredentialPresenter:
             sid = ctypes.cast(token_data, ctypes.POINTER(ctypes.c_void_p))[0]
             if not advapi.ConvertSidToStringSidW(sid, ctypes.byref(sid_ptr)):
                 return False
-            return f"sid:{ctypes.wstring_at(sid_ptr)}/session:" in identity.user_id and (
-                identity.user_id.split("/session:", 1)[0] == f"sid:{ctypes.wstring_at(sid_ptr)}"
-            )
+            authenticated_sid = ctypes.wstring_at(sid_ptr)
+            if identity.user_id.split("/session:", 1)[0] != f"sid:{authenticated_sid}":
+                return False
+            broker_session = wintypes.DWORD()
+            if not kernel.ProcessIdToSessionId(kernel.GetCurrentProcessId(), ctypes.byref(broker_session)):
+                return False
+            requested_session = identity.user_id.split("/session:", 1)[1]
+            return requested_session.isdigit() and int(requested_session) == broker_session.value
         finally:
             if password_buffer is not None:
                 ctypes.memset(password_buffer, 0, ctypes.sizeof(password_buffer))
