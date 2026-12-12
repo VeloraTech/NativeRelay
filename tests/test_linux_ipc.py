@@ -7,6 +7,7 @@ import socket
 import stat
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -126,6 +127,26 @@ class LinuxBrokerSocketTests(unittest.TestCase):
             server = LinuxUnixBrokerServer(runtime_dir=root)
             with self.assertRaises(PermissionError):
                 server.start()
+
+    def test_live_listener_never_grants_without_native_consent_ui(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.chmod(root, 0o700)
+            server = LinuxUnixBrokerServer(runtime_dir=root)
+            server.start()
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                client.settimeout(3)
+                client.connect(str(server.socket_path))
+                write_frame(client, request_payload())
+                response = json.loads(read_frame(client).decode("utf-8"))
+                self.assertFalse(response["granted"])
+                self.assertIsNone(response["grant_id"])
+            finally:
+                client.close()
+                server.close()
+                worker.join(timeout=2)
 
 
 if __name__ == "__main__":
