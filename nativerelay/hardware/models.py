@@ -21,6 +21,8 @@ class Availability(str, Enum):
     NOT_APPLICABLE = "not_applicable"
     ESTIMATED = "estimated"
     ERROR = "error"
+    INITIALIZING = "initializing"
+    STALE = "stale"
 
 
 class CpuVendor(str, Enum):
@@ -381,6 +383,7 @@ class ResourceSnapshot:
     battery_charging: bool | None = None
     temperature_celsius: float | None = None
     availability: Availability = Availability.AVAILABLE
+    metric_availability: dict[str, Availability] = field(default_factory=dict)
 
     def __post_init__(self):
         try:
@@ -411,6 +414,54 @@ class ResourceSnapshot:
             raise ValueError("temperature_celsius must be a number or None")
         if not isinstance(self.availability, Availability):
             object.__setattr__(self, "availability", Availability(self.availability))
+        metric_values = {
+            "cpu_usage_percent": self.cpu_usage_percent,
+            "memory_usage_bytes": self.memory_usage_bytes,
+            "memory_usage_percent": self.memory_usage_percent,
+            "disk_read_bytes_per_sec": self.disk_read_bytes_per_sec,
+            "disk_write_bytes_per_sec": self.disk_write_bytes_per_sec,
+            "network_sent_bytes_per_sec": self.network_sent_bytes_per_sec,
+            "network_recv_bytes_per_sec": self.network_recv_bytes_per_sec,
+            "battery_charge_percent": self.battery_charge_percent,
+            "battery_charging": self.battery_charging,
+            "temperature_celsius": self.temperature_celsius,
+        }
+        supplied = dict(self.metric_availability or {})
+        unknown = set(supplied) - set(metric_values)
+        if unknown:
+            raise ValueError(f"unknown metric availability keys: {sorted(unknown)}")
+        statuses = {}
+        fallback = (
+            self.availability
+            if self.availability in (Availability.UNSUPPORTED, Availability.PERMISSION_DENIED)
+            else Availability.UNAVAILABLE
+        )
+        for name, value in metric_values.items():
+            status = supplied.get(
+                name, Availability.AVAILABLE if value is not None else fallback
+            )
+            if not isinstance(status, Availability):
+                status = Availability(status)
+            if value is None and status in (
+                Availability.AVAILABLE, Availability.ESTIMATED, Availability.STALE
+            ):
+                raise ValueError(f"{name} cannot have status {status.value} without a value")
+            if value is not None and status in (
+                Availability.INITIALIZING, Availability.UNAVAILABLE,
+                Availability.UNSUPPORTED, Availability.PERMISSION_DENIED,
+                Availability.NOT_APPLICABLE, Availability.ERROR,
+            ):
+                raise ValueError(f"{name} has a value but status is {status.value}")
+            statuses[name] = status
+        object.__setattr__(self, "metric_availability", statuses)
+
+    @property
+    def is_ready(self) -> bool:
+        """Whether no metric is still waiting for its first valid sample."""
+        return all(
+            status != Availability.INITIALIZING
+            for status in self.metric_availability.values()
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -426,6 +477,10 @@ class ResourceSnapshot:
             "battery_charging": self.battery_charging,
             "temperature_celsius": self.temperature_celsius,
             "availability": self.availability.value,
+            "metric_availability": {
+                name: status.value for name, status in self.metric_availability.items()
+            },
+            "ready": self.is_ready,
             "schema_version": 1,
         }
 
