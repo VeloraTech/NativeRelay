@@ -248,6 +248,75 @@ class GrantManager:
                 return False
             return True
 
+
+    def authorize_collection(
+        self,
+        grant_id: str,
+        *,
+        permission: str,
+        kinds: frozenset[str],
+        interfaces: frozenset[str],
+    ) -> bool:
+        """Authorize one complete collection operation and consume a one-time grant once.
+
+        This prevents a grant covering both IP and MAC from being consumed by
+        the first per-kind check before the same authorized read can finish.
+        """
+        if (not isinstance(grant_id, str) or len(grant_id) != 32
+                or not isinstance(kinds, frozenset) or not kinds
+                or not kinds.issubset(_ALLOWED_KINDS)
+                or not isinstance(interfaces, frozenset)
+                or any(not isinstance(name, str) or not name or len(name) > 128
+                       for name in interfaces)):
+            return False
+        if self._identity_provider is None:
+            self._record("denied", grant_id, "unknown", permission, "identity_unavailable")
+            return False
+        try:
+            identity = self._identity_provider.identify()
+        except Exception:
+            self._record("denied", grant_id, "unknown", permission, "identity_error")
+            return False
+        with self._lock:
+            grant = self._grants.get(grant_id)
+            reason = self._denial_reason(
+                grant, identity, permission, next(iter(kinds)), None, self._clock()
+            )
+            if reason is None and grant is not None:
+                if not kinds.issubset(grant.request.kinds):
+                    reason = "identifier_kind_out_of_scope"
+                elif grant.request.interfaces and (
+                    not interfaces or not interfaces.issubset(grant.request.interfaces)
+                ):
+                    reason = "interface_out_of_scope"
+            if reason:
+                self._append_audit("denied", grant_id, identity.consumer_id, permission, reason)
+                try:
+                    self._persist_locked()
+                except Exception:
+                    pass
+                return False
+            assert grant is not None
+            if grant.uses_remaining is not None:
+                grant.uses_remaining -= 1
+                if grant.uses_remaining == 0:
+                    grant.revoked = True
+                    self._append_audit(
+                        "consumed", grant_id, identity.consumer_id,
+                        permission, "one_time_collection_consumed",
+                    )
+            else:
+                self._append_audit(
+                    "authorized", grant_id, identity.consumer_id,
+                    permission, "collection_scope_valid",
+                )
+            try:
+                self._persist_locked()
+            except Exception:
+                grant.revoked = True
+                return False
+            return True
+
     @staticmethod
     def _denial_reason(
         grant: _Grant | None, identity: ConsumerIdentity, permission: str,
