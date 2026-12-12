@@ -224,6 +224,10 @@ class GrantManager:
             reason = self._denial_reason(grant, identity, permission, kind, interface, self._clock())
             if reason:
                 self._append_audit("denied", grant_id, identity.consumer_id, permission, reason)
+                try:
+                    self._persist_locked()
+                except Exception:
+                    pass
                 return False
             assert grant is not None
             if grant.uses_remaining is not None:
@@ -340,6 +344,8 @@ class GrantManager:
             {"version": 1, "grants": grants, "audit": audit},
             separators=(",", ":"), sort_keys=True,
         ).encode("utf-8")
+        if len(payload) > 1024 * 1024:
+            raise ValueError("persisted grant state exceeds the 1 MiB limit")
         self._state_store.save(payload)
 
     def _restore_state(self, payload: bytes) -> None:
@@ -398,6 +404,13 @@ class GrantManager:
                 raise ValueError("persisted grant use count is invalid")
             if not isinstance(item["revoked"], bool):
                 raise ValueError("persisted grant revocation state is invalid")
+            if request.one_time:
+                if uses not in (0, 1) or (uses == 0 and not item["revoked"]):
+                    raise ValueError("persisted one-time grant state is inconsistent")
+            elif uses is not None:
+                raise ValueError("persisted reusable grant has a one-time use count")
+            if grant_id in restored:
+                raise ValueError("persisted grant identifier is duplicated")
             restored[grant_id] = _Grant(
                 grant_id=grant_id, identity=identity, request=request,
                 issued_at=float(issued_at), expires_at=float(expires_at),
