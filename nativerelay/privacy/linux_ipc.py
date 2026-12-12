@@ -76,7 +76,7 @@ def handle_connection(connection: socket.socket, *, presenter=None, state_store=
                 granted=False, reason="trusted_consent_unavailable",
             )
         else:
-            # Defensive only: this branch is unreachable while presenter=None.
+            # The broker host may approve only after explicit UI consent and persistence.
             response = encode_response(granted=True, grant_id=grant_id, reason="approved")
         write_frame(connection, response)
     except (BrokerProtocolError, OSError, RuntimeError, ValueError, RecursionError):
