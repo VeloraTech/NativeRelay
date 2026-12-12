@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from nativerelay.privacy.linux_ipc import (
@@ -18,6 +19,7 @@ from nativerelay.privacy.linux_ipc import (
     encode_response,
     read_frame,
     write_frame,
+    handle_connection,
 )
 
 
@@ -92,6 +94,50 @@ class LinuxBrokerProtocolTests(unittest.TestCase):
         finally:
             left.close()
             right.close()
+
+
+    def test_host_dependencies_reach_linux_connection_and_persist_grant(self):
+        from nativerelay.privacy.grants import ConsumerIdentity
+
+        identity = ConsumerIdentity(
+            consumer_id="sha256:" + "a" * 64, pid=77, user_id="uid:1000",
+            executable="/usr/bin/requester", executable_sha256="a" * 64,
+            process_instance="boot:test/pid:77/start:5",
+        )
+        class Provider:
+            def identify(self):
+                return identity
+        class Presenter:
+            def present(self, peer, request):
+                return peer == identity and request.permission == "network.identity.read"
+        class Store:
+            def __init__(self):
+                self.payload = None
+            def load(self):
+                return self.payload
+            def save(self, payload):
+                self.payload = payload
+
+        store = Store()
+        server_side, client_side = socket.socketpair()
+        try:
+            with patch("nativerelay.privacy.linux_ipc.LinuxPeerIdentityProvider", return_value=Provider()):
+                worker = threading.Thread(
+                    target=handle_connection,
+                    args=(server_side,),
+                    kwargs={"presenter": Presenter(), "state_store": store},
+                )
+                worker.start()
+                write_frame(client_side, request_payload())
+                response = json.loads(read_frame(client_side).decode("utf-8"))
+                worker.join(timeout=3)
+            self.assertFalse(worker.is_alive())
+            self.assertTrue(response["granted"])
+            self.assertIsNotNone(store.payload)
+            self.assertIn(b'"grants"', store.payload)
+        finally:
+            server_side.close()
+            client_side.close()
 
     def test_oversized_frame_header_is_rejected_before_body_read(self):
         left, right = socket.socketpair()
