@@ -17,6 +17,15 @@ from .network_identity import (
     NetworkIdentityVault,
     SecretStore,
 )
+from .grants import (
+    AuditRecord,
+    ConsumerIdentity,
+    ConsentDecision,
+    GrantManager,
+    NetworkIdentityRequest,
+    TrustedConsentBroker,
+    ConsumerIdentityProvider,
+)
 
 __all__ = [
     "NETWORK_IDENTITY_READ_PERMISSION",
@@ -28,4 +37,11 @@ __all__ = [
     "MacOSKeychainSecretStore",
     "LinuxSecretServiceStore",
     "create_platform_secret_store",
+    "AuditRecord",
+    "ConsumerIdentity",
+    "ConsentDecision",
+    "GrantManager",
+    "NetworkIdentityRequest",
+    "TrustedConsentBroker",
+    "ConsumerIdentityProvider",
 ]
