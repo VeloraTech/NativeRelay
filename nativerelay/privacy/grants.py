@@ -205,7 +205,7 @@ class GrantManager:
     @staticmethod
     def _denial_reason(
         grant: _Grant | None, identity: ConsumerIdentity, permission: str,
-        kind: str, interface: str | None,
+        kind: str, interface: str | None, now: float,
     ) -> str | None:
         if grant is None:
             return "grant_not_found"
