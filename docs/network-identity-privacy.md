@@ -48,6 +48,14 @@ user.
 - enforces a maximum 24-hour lifetime, supports one-time grants, and supports immediate revocation;
 - records metadata-only audit events; raw network values are not accepted by the audit API.
 
+A Linux-side identity provider is now available for a trusted broker: it reads
+kernel-supplied Unix-socket peer credentials and requires Linux `SO_PEERPIDFD`
+to pin the exact peer process while resolving its executable hash, UID, and
+process-instance metadata. It fails closed when the kernel does not support
+peer pidfds (Linux 6.5+). The broker must pass only the server-side accepted
+socket; a requester-supplied PID is never accepted. Windows named-pipe peer
+identity resolution remains outstanding.
+
 This is deliberately **not yet a complete security boundary**. The current grant
 and audit stores are in-memory and do not survive restart. The repository does
 not yet contain the NativeRelay-owned trusted consent UI/broker or OS-backed
@@ -57,7 +65,8 @@ allowed to supply its own identity provider, broker, or approval decision.
 
 The production broker must derive PID, executable identity, user/session, and
 process-instance data from the OS (including PID-reuse protection), then show
-consent in a NativeRelay-controlled surface. It must be isolated from the
+consent in a NativeRelay-controlled surface. Linux has a peer-identity provider
+for this broker; Windows still needs a named-pipe identity provider. It must be isolated from the
 requesting process; an embedded Python API alone cannot enforce this boundary.
 
 ## Remaining grant requirements
