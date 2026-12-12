@@ -52,7 +52,7 @@ def write_frame(connection: socket.socket, payload: bytes) -> None:
     connection.sendall(struct.pack("!I", len(payload)) + payload)
 
 
-def handle_connection(connection: socket.socket) -> None:
+def handle_connection(connection: socket.socket, *, presenter=None, state_store=None) -> None:
     """Handle exactly one request on a broker-owned accepted socket.
 
     There is intentionally no injectable presenter or identity provider here.
@@ -92,7 +92,7 @@ def handle_connection(connection: socket.socket) -> None:
 class LinuxUnixBrokerServer:
     """Private per-user AF_UNIX listener; accepted sockets remain broker-owned."""
 
-    def __init__(self, *, runtime_dir: str | os.PathLike | None = None) -> None:
+    def __init__(self, *, runtime_dir: str | os.PathLike | None = None, presenter=None, state_store=None) -> None:
         if not sys.platform.startswith("linux"):
             raise OSError("Linux Unix broker is only available on Linux")
         self._uid = os.getuid()
