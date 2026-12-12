@@ -11,4 +11,5 @@ requires-python = ">=3.11"
 dependencies = []
 
 [project.scripts]
-nativerelay = "nativerelay.cli:main"\nnativerelay-broker = "nativerelay.privacy.broker_host:main"
+nativerelay = "nativerelay.cli:main"
+nativerelay-broker = "nativerelay.privacy.broker_host:main"
