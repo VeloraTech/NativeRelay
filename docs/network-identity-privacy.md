@@ -1,6 +1,6 @@
 # Network Identity and Privacy
 
-Status: privacy primitives, OS secret-store adapters, fail-closed grant policy, consent orchestration, and Linux/Windows peer-identity providers are implemented. Linux Unix-domain and Windows named-pipe IPC transports now provide strict length-prefixed request framing and derive peer identity from accepted server-side connections. The Windows pipe uses a protected DACL for the current user and LocalSystem, rejects remote clients, and reserves its first pipe instance. Both transports deliberately deny every grant because a NativeRelay-owned consent UI is not yet available. Persistent grants and live network-interface collection remain outstanding.
+Status: privacy primitives, OS secret-store adapters, fail-closed grant policy, consent orchestration, and Linux/Windows peer-identity providers are implemented. Linux Unix-domain and Windows named-pipe IPC transports now provide strict length-prefixed request framing and derive peer identity from accepted server-side connections. The Windows pipe uses a protected DACL for the current user and LocalSystem, rejects remote clients, and reserves its first pipe instance. Both transports deliberately deny every grant because a NativeRelay-owned consent UI is not yet available. The grant manager now supports optional OS-protected state persistence, but it is not yet wired into either IPC listener. Live network-interface collection remains outstanding.
 
 ## Permission boundary
 
@@ -91,7 +91,7 @@ The complete grant system must also provide all of the following:
 - bounded expiry and one-time grants where requested;
 - immediate revocation;
 - no raw identifiers in logs, audit records, exceptions or persisted grant data;
-- OS-protected storage for grant state and per-consumer HMAC keys;
+- OS-protected storage for per-consumer HMAC keys; optional protected grant-state storage is implemented but still needs broker-host integration;
 - fail-closed behavior when secure storage or consent cannot be established.
 
 MCP and other transports must call the same authorization layer; they must not
