@@ -105,6 +105,13 @@ class ConsumerIdentityProvider(Protocol):
         ...
 
 
+class GrantStateStore(Protocol):
+    """Single-broker protected state persistence adapter."""
+
+    def load(self) -> bytes | None: ...
+    def save(self, payload: bytes) -> None: ...
+
+
 @dataclass
 class _Grant:
     grant_id: str
@@ -281,6 +288,11 @@ class GrantManager:
                 permission: str, reason: str) -> None:
         with self._lock:
             self._append_audit(event, grant_id, consumer_id, permission, reason)
+            try:
+                self._persist_locked()
+            except Exception:
+                # Denial remains the outcome even if its audit record cannot persist.
+                pass
 
     def _append_audit(self, event: str, grant_id: str | None, consumer_id: str,
                       permission: str, reason: str) -> None:
@@ -334,8 +346,8 @@ class GrantManager:
         if not isinstance(payload, bytes) or not payload or len(payload) > 1024 * 1024:
             raise ValueError("persisted grant state has an invalid size")
         try:
-            data = json.loads(payload.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+            data = json.loads(payload.decode("utf-8"), object_pairs_hook=_unique_state_object)
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, ValueError) as exc:
             raise ValueError("persisted grant state is corrupt") from exc
         if (not isinstance(data, dict) or set(data) != {"version", "grants", "audit"}
                 or type(data["version"]) is not int or data["version"] != 1
@@ -411,3 +423,12 @@ class GrantManager:
             ))
         self._grants = restored
         self._audit = restored_audit
+
+
+def _unique_state_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate persisted-state key")
+        result[key] = value
+    return result
