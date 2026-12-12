@@ -17,6 +17,7 @@ from .network_identity import (
     NetworkIdentityVault,
     SecretStore,
 )
+from .linux_peer_identity import LinuxPeerIdentityProvider, PeerIdentityError
 from .grants import (
     AuditRecord,
     ConsumerIdentity,
@@ -44,4 +45,6 @@ __all__ = [
     "NetworkIdentityRequest",
     "TrustedConsentBroker",
     "ConsumerIdentityProvider",
+    "LinuxPeerIdentityProvider",
+    "PeerIdentityError",
 ]
