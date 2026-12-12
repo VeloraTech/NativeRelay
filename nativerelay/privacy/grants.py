@@ -7,8 +7,6 @@ boolean or caller-provided app_id can create a grant.
 """
 from __future__ import annotations
 
-import hashlib
-import json
 import threading
 import time
 import uuid
@@ -188,7 +186,7 @@ class GrantManager:
             return False
         with self._lock:
             grant = self._grants.get(grant_id)
-            reason = self._denial_reason(grant, identity, permission, kind, interface)
+            reason = self._denial_reason(grant, identity, permission, kind, interface, self._clock())
             if reason:
                 self._append_audit("denied", grant_id, identity.consumer_id, permission, reason)
                 return False
@@ -213,7 +211,7 @@ class GrantManager:
             return "grant_not_found"
         if grant.revoked:
             return "grant_revoked_or_consumed"
-        if time.time() >= grant.expires_at:
+        if now >= grant.expires_at:
             return "grant_expired"
         if grant.identity != identity:
             return "consumer_identity_mismatch"
