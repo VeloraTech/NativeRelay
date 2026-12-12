@@ -152,9 +152,16 @@ class SerializationTests(unittest.TestCase):
         )
         data = json.loads(snap.to_json())
         self.assertFalse(snap.is_ready)
+        self.assertFalse(snap.ready)
+        self.assertEqual(snap.availability, Availability.INITIALIZING)
         self.assertFalse(data["ready"])
         self.assertEqual(data["metric_availability"]["cpu_usage_percent"], "initializing")
         self.assertEqual(data["metric_availability"]["memory_usage_bytes"], "unavailable")
+
+    def test_empty_snapshot_is_not_reported_as_available(self):
+        snap = ResourceSnapshot()
+        self.assertEqual(snap.availability, Availability.UNAVAILABLE)
+        self.assertTrue(snap.ready)
 
     def test_snapshot_rejects_value_marked_initializing(self):
         with self.assertRaises(ValueError):
