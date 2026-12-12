@@ -90,7 +90,7 @@ class WindowsNamedPipeBrokerTests(unittest.TestCase):
             response = json.loads(response_buffer.raw[:read.value].decode("utf-8"))
             self.assertFalse(response["granted"])
             self.assertIsNone(response["grant_id"])
-            self.assertEqual(response["reason"], "trusted_consent_unavailable")
+            self.assertEqual(response["reason"], "consent_or_storage_denied")
         finally:
             if client is not None and client != wintypes.HANDLE(-1).value:
                 kernel32.CloseHandle(client)
