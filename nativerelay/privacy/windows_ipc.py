@@ -15,12 +15,10 @@ from ctypes import wintypes
 from .broker_protocol import (
     MAX_MESSAGE_BYTES,
     BrokerProtocolError,
-    decode_request,
     encode_response,
     frame,
 )
-from .consent import TrustedLocalConsentBroker
-from .grants import GrantManager
+from .broker_service import process_request
 from .windows_peer_identity import WindowsNamedPipeIdentityProvider
 
 _PIPE_PREFIX = chr(92) * 2 + "." + chr(92) + "pipe" + chr(92)
@@ -183,18 +181,11 @@ def _write_frame(kernel32, handle: int, payload: bytes) -> None:
 
 def _handle_connection(kernel32, handle: int, *, presenter=None, state_store=None) -> None:
     try:
-        request = decode_request(_read_frame(kernel32, handle))
+        payload = _read_frame(kernel32, handle)
         identity_provider = WindowsNamedPipeIdentityProvider(handle)
-        broker = TrustedLocalConsentBroker(
-            identity_provider=identity_provider,
-            presenter=presenter,
-        )
-        manager = GrantManager(broker=broker, identity_provider=identity_provider, state_store=state_store)
-        grant_id = manager.request_grant(request)
-        response = (
-            encode_response(granted=True, grant_id=grant_id, reason="approved")
-            if grant_id is not None else
-            encode_response(granted=False, reason="trusted_consent_unavailable")
+        response = process_request(
+            payload, identity_provider=identity_provider,
+            presenter=presenter, state_store=state_store,
         )
     except (BrokerProtocolError, OSError, RuntimeError, ValueError, TimeoutError, RecursionError):
         response = encode_response(
