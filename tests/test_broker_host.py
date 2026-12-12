@@ -1,5 +1,7 @@
 """NativeRelay broker-host composition tests."""
 import unittest
+import tempfile
+from zipfile import ZipFile
 from unittest.mock import patch
 
 from nativerelay.privacy import broker_host
@@ -33,6 +35,16 @@ class BrokerHostTests(unittest.TestCase):
         kwargs = server.call_args.kwargs
         self.assertIs(kwargs["presenter"], presenter)
         self.assertIsInstance(kwargs["state_store"], broker_host.ProtectedGrantStateStore)
+
+
+    def test_offline_wheel_exposes_broker_console_entrypoint(self):
+        from nativerelay.build import build_wheel
+
+        with tempfile.TemporaryDirectory() as root:
+            wheel_name = build_wheel(root)
+            with ZipFile(root + "/" + wheel_name) as wheel:
+                entrypoints = wheel.read("nativerelay-0.4.0.dist-info/entry_points.txt")
+        self.assertIn(b"nativerelay-broker = nativerelay.privacy.broker_host:main", entrypoints)
 
     def test_windows_host_owns_presenter_and_protected_state_store(self):
         presenter = FakePresenter()
