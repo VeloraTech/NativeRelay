@@ -1,0 +1,145 @@
+"""Small client for the NativeRelay-owned local privacy broker.
+
+Raw values are returned only by read_network_identity after the broker
+validates the OS-derived peer identity and consumes the matching grant.
+"""
+from __future__ import annotations
+
+import json
+import os
+import socket
+import struct
+import sys
+
+from .broker_protocol import MAX_MESSAGE_BYTES, frame
+
+_PIPE = r"\\.\pipe\NativeRelay.NetworkIdentity.v1"
+
+
+class BrokerClientError(RuntimeError):
+    """The local broker denied or could not complete the request."""
+
+
+def _read_exact_socket(connection: socket.socket, size: int) -> bytes:
+    chunks = bytearray()
+    while len(chunks) < size:
+        chunk = connection.recv(size - len(chunks))
+        if not chunk:
+            raise BrokerClientError("broker closed the connection")
+        chunks.extend(chunk)
+    return bytes(chunks)
+
+
+def _exchange_linux(payload: bytes) -> bytes:
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if not runtime:
+        raise BrokerClientError("XDG_RUNTIME_DIR is unavailable")
+    path = os.path.join(runtime, "nativerelay", "broker.sock")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+        connection.settimeout(180)
+        connection.connect(path)
+        connection.sendall(frame(payload))
+        size = struct.unpack("!I", _read_exact_socket(connection, 4))[0]
+        if size < 1 or size > MAX_MESSAGE_BYTES:
+            raise BrokerClientError("broker returned an invalid frame")
+        return _read_exact_socket(connection, size)
+
+
+def _exchange_windows(payload: bytes) -> bytes:
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.WaitNamedPipeW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD]
+    kernel.WaitNamedPipeW.restype = wintypes.BOOL
+    kernel.CreateFileW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    ]
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.WriteFile.argtypes = [
+        wintypes.HANDLE, wintypes.LPCVOID, wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID,
+    ]
+    kernel.WriteFile.restype = wintypes.BOOL
+    kernel.ReadFile.argtypes = [
+        wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID,
+    ]
+    kernel.ReadFile.restype = wintypes.BOOL
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle.restype = wintypes.BOOL
+
+    if not kernel.WaitNamedPipeW(_PIPE, 5000):
+        raise BrokerClientError(f"NativeRelay pipe is unavailable (Windows error {ctypes.get_last_error()})")
+    handle = kernel.CreateFileW(_PIPE, 0xC0000000, 0, None, 3, 0, None)
+    invalid = wintypes.HANDLE(-1).value
+    if handle == invalid:
+        raise BrokerClientError(f"could not connect to NativeRelay (Windows error {ctypes.get_last_error()})")
+    try:
+        outgoing = frame(payload)
+        written = wintypes.DWORD()
+        buffer = ctypes.create_string_buffer(outgoing)
+        if not kernel.WriteFile(handle, buffer, len(outgoing), ctypes.byref(written), None) or written.value != len(outgoing):
+            raise BrokerClientError("could not write request to NativeRelay")
+        header = ctypes.create_string_buffer(4)
+        read = wintypes.DWORD()
+        if not kernel.ReadFile(handle, header, 4, ctypes.byref(read), None) or read.value != 4:
+            raise BrokerClientError("could not read NativeRelay response header")
+        size = int.from_bytes(header.raw, "big")
+        if size < 1 or size > MAX_MESSAGE_BYTES:
+            raise BrokerClientError("NativeRelay returned an invalid frame")
+        response = ctypes.create_string_buffer(size)
+        if not kernel.ReadFile(handle, response, size, ctypes.byref(read), None) or read.value != size:
+            raise BrokerClientError("could not read NativeRelay response")
+        return response.raw[:size]
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def _exchange(payload: bytes) -> dict:
+    if not payload or len(payload) > MAX_MESSAGE_BYTES:
+        raise ValueError("request exceeds broker protocol size")
+    if sys.platform.startswith("linux"):
+        response = _exchange_linux(payload)
+    elif sys.platform == "win32":
+        response = _exchange_windows(payload)
+    else:
+        raise BrokerClientError("NativeRelay broker client supports Linux and Windows only")
+    try:
+        data = json.loads(response.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise BrokerClientError("broker returned an invalid response") from exc
+    if not isinstance(data, dict) or data.get("version") != 1:
+        raise BrokerClientError("broker returned an unsupported response")
+    return data
+
+
+def request_network_identity_grant(
+    *, kinds=("ip", "mac"), interfaces=(), ttl_seconds: int = 900,
+    one_time: bool = True,
+) -> str:
+    payload = json.dumps({
+        "version": 1, "operation": "request_grant",
+        "permission": "network.identity.read",
+        "kinds": list(kinds), "interfaces": list(interfaces),
+        "ttl_seconds": ttl_seconds, "one_time": one_time,
+    }, separators=(",", ":")).encode("utf-8")
+    response = _exchange(payload)
+    if response.get("granted") is not True or not isinstance(response.get("grant_id"), str):
+        raise BrokerClientError(f"network identity permission denied: {response.get('reason', 'unknown')}")
+    return response["grant_id"]
+
+
+def read_network_identity(
+    grant_id: str, *, kinds=("ip", "mac"), interfaces=(),
+) -> list[dict[str, object]]:
+    payload = json.dumps({
+        "version": 1, "operation": "read_identity",
+        "grant_id": grant_id, "kinds": list(kinds),
+        "interfaces": list(interfaces),
+    }, separators=(",", ":")).encode("utf-8")
+    response = _exchange(payload)
+    if response.get("granted") is not True or not isinstance(response.get("identities"), list):
+        raise BrokerClientError(f"network identity read denied: {response.get('reason', 'unknown')}")
+    return response["identities"]
