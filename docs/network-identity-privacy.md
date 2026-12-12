@@ -58,8 +58,7 @@ peer pidfds (Linux 6.5+). The broker must pass only the server-side accepted
 socket; a requester-supplied PID is never accepted. Windows named-pipe peer
 identity resolution is implemented as a building block, and the Windows named-pipe listener now owns its server-side pipe handle.
 
-This is deliberately **not yet a complete security boundary**. The current grant
-and audit stores are in-memory and do not survive restart. Both IPC transports
+This is deliberately **not yet a complete security boundary**. The grant manager supports optional OS-protected persistence, but neither IPC listener is wired to that store yet. The state store is single-writer and requires a NativeRelay-owned broker host to serialize mutations. Both IPC transports
 own their listening endpoints and accepted server-side connections, apply
 bounded length-prefixed framing, reject caller-supplied identity fields, and
 derive peer identity from the accepted connection. The Windows pipe DACL is
@@ -77,6 +76,10 @@ The consent coordinator denies when no presenter exists or identity cannot be
 revalidated. Linux has a peer-identity provider
 for this broker; Windows has a named-pipe identity provider. Both providers are building blocks only; the trusted broker must own the accepted server-side IPC handle and prevent requesters from constructing or replacing the identity provider. It must be isolated from the
 requesting process; an embedded Python API alone cannot enforce this boundary.
+
+## Protected grant persistence
+
+`nativerelay.privacy.protected_state.ProtectedGrantStateStore` stores the grant-state payload as a secret through the OS-backed `SecretStore` adapter. The payload is versioned, size-bounded, schema-checked, and verified after writes. `GrantManager` can restore and persist grant scope, process identity, expiry, one-time-use state, revocation, and a bounded metadata-only audit trail. It does not persist raw IP/MAC values. Corrupt state or unavailable protected storage must fail closed. This is currently an optional manager dependency and has not yet been connected to the IPC listeners; a single NativeRelay-owned broker process must serialize all mutations.
 
 ## Remaining grant requirements
 
