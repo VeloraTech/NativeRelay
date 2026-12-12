@@ -1,0 +1,67 @@
+"""Tests for OS-authenticated consent adapter selection and invocation."""
+import sys
+import unittest
+from unittest.mock import patch, Mock
+
+from nativerelay.privacy.platform_consent import (
+    POLKIT_ACTION_ID,
+    PolkitConsentPresenter,
+    WindowsSecureCredentialPresenter,
+    create_platform_consent_presenter,
+)
+from nativerelay.privacy.grants import ConsumerIdentity, NetworkIdentityRequest
+
+
+IDENTITY = ConsumerIdentity(
+    consumer_id="sha256:" + "c" * 64, pid=4321,
+    user_id="uid:1000", executable="/usr/bin/consumer",
+    executable_sha256="c" * 64, process_instance="boot:x/pid:4321/start:1",
+)
+REQUEST = NetworkIdentityRequest(kinds=frozenset({"ip"}), interfaces=frozenset({"wlan0"}))
+
+
+class PlatformConsentTests(unittest.TestCase):
+    @patch("nativerelay.privacy.platform_consent.subprocess.run")
+    def test_polkit_uses_os_agent_and_kernel_process_subject(self, run):
+        run.return_value = Mock(returncode=0)
+        presenter = object.__new__(PolkitConsentPresenter)
+        presenter.timeout_seconds = 120
+        presenter.pkcheck_path = "/usr/bin/pkcheck"
+        self.assertTrue(presenter.present(IDENTITY, REQUEST))
+        args, kwargs = run.call_args
+        self.assertEqual(args[0][0], "/usr/bin/pkcheck")
+        self.assertIn(POLKIT_ACTION_ID, args[0])
+        self.assertIn("--allow-user-interaction", args[0])
+        self.assertIn("4321", args[0])
+        self.assertEqual(kwargs["stdin"], -3)  # DEVNULL
+        self.assertEqual(kwargs["timeout"], 120)
+
+    @patch("nativerelay.privacy.platform_consent.subprocess.run")
+    def test_polkit_denial_and_timeout_fail_closed(self, run):
+        presenter = object.__new__(PolkitConsentPresenter)
+        presenter.timeout_seconds = 120
+        presenter.pkcheck_path = "/usr/bin/pkcheck"
+        run.return_value = Mock(returncode=1)
+        self.assertFalse(presenter.present(IDENTITY, REQUEST))
+        run.side_effect = __import__("subprocess").TimeoutExpired("pkcheck", 120)
+        self.assertFalse(presenter.present(IDENTITY, REQUEST))
+
+    def test_windows_uses_secure_desktop_flag(self):
+        self.assertEqual(WindowsSecureCredentialPresenter.CREDUIWIN_SECURE_PROMPT, 0x10000)
+        self.assertEqual(WindowsSecureCredentialPresenter.LOGON32_LOGON_INTERACTIVE, 2)
+
+    @patch("nativerelay.privacy.platform_consent.sys.platform", "linux")
+    def test_platform_factory_selects_polkit(self):
+        with patch.object(PolkitConsentPresenter, "__init__", return_value=None):
+            self.assertIsInstance(create_platform_consent_presenter(), PolkitConsentPresenter)
+
+    @patch("nativerelay.privacy.platform_consent.sys.platform", "win32")
+    def test_platform_factory_selects_windows_secure_prompt(self):
+        with patch.object(WindowsSecureCredentialPresenter, "__init__", return_value=None):
+            self.assertIsInstance(
+                create_platform_consent_presenter(), WindowsSecureCredentialPresenter
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
