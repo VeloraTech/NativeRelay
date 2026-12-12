@@ -382,7 +382,7 @@ class ResourceSnapshot:
     battery_charge_percent: float | None = None
     battery_charging: bool | None = None
     temperature_celsius: float | None = None
-    availability: Availability = Availability.AVAILABLE
+    availability: Availability = Availability.UNAVAILABLE
     metric_availability: dict[str, Availability] = field(default_factory=dict)
 
     def __post_init__(self):
@@ -454,6 +454,11 @@ class ResourceSnapshot:
                 raise ValueError(f"{name} has a value but status is {status.value}")
             statuses[name] = status
         object.__setattr__(self, "metric_availability", statuses)
+        if self.availability == Availability.UNAVAILABLE:
+            if any(value is not None for value in metric_values.values()):
+                object.__setattr__(self, "availability", Availability.AVAILABLE)
+            elif any(status == Availability.INITIALIZING for status in statuses.values()):
+                object.__setattr__(self, "availability", Availability.INITIALIZING)
 
     @property
     def is_ready(self) -> bool:
@@ -462,6 +467,11 @@ class ResourceSnapshot:
             status != Availability.INITIALIZING
             for status in self.metric_availability.values()
         )
+
+    @property
+    def ready(self) -> bool:
+        """Alias matching the serialized snapshot field."""
+        return self.is_ready
 
     def to_dict(self) -> dict[str, Any]:
         return {
