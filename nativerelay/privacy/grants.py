@@ -36,8 +36,8 @@ class ConsumerIdentity:
             value = getattr(self, field)
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{field} is required")
-        if self.pid <= 0:
-            raise ValueError("pid must be positive")
+        if isinstance(self.pid, bool) or not isinstance(self.pid, int) or self.pid <= 0:
+            raise ValueError("pid must be a positive integer")
         if len(self.executable_sha256) != 64:
             raise ValueError("executable_sha256 must be a SHA-256 hex digest")
         try:
@@ -55,12 +55,21 @@ class NetworkIdentityRequest:
     one_time: bool = False
 
     def __post_init__(self) -> None:
+        try:
+            kinds = frozenset(self.kinds)
+            interfaces = frozenset(self.interfaces)
+        except TypeError:
+            raise ValueError("kinds and interfaces must be iterable") from None
+        object.__setattr__(self, "kinds", kinds)
+        object.__setattr__(self, "interfaces", interfaces)
+        if not isinstance(self.one_time, bool):
+            raise ValueError("one_time must be a boolean")
         if self.permission != NETWORK_IDENTITY_READ_PERMISSION:
             raise ValueError("unsupported permission")
-        if not self.kinds or not self.kinds.issubset(_ALLOWED_KINDS):
+        if not kinds or not kinds.issubset(_ALLOWED_KINDS):
             raise ValueError("kinds must contain only 'ip' and/or 'mac'")
         if any(not isinstance(item, str) or not item.strip() or len(item) > 128
-               for item in self.interfaces):
+               for item in interfaces):
             raise ValueError("interface scopes must be non-empty names up to 128 characters")
         if isinstance(self.ttl_seconds, bool) or not 1 <= self.ttl_seconds <= _MAX_TTL_SECONDS:
             raise ValueError("ttl_seconds must be between 1 second and 24 hours")
