@@ -125,9 +125,6 @@ def handle_connection(connection: socket.socket) -> None:
     try:
         request = decode_request(read_frame(connection))
         identity_provider = LinuxPeerIdentityProvider(connection)
-        # Identity derivation is required even for a denial so malformed or
-        # unsupported peer-credential environments cannot appear authorized.
-        identity_provider.identify()
         broker = TrustedLocalConsentBroker(
             identity_provider=identity_provider,
             presenter=None,
@@ -161,9 +158,13 @@ class LinuxUnixBrokerServer:
         if not sys.platform.startswith("linux"):
             raise OSError("Linux Unix broker is only available on Linux")
         self._uid = os.getuid()
-        base = Path(runtime_dir) if runtime_dir is not None else Path(os.environ.get("XDG_RUNTIME_DIR", ""))
-        if not str(base):
-            raise OSError("XDG_RUNTIME_DIR is required")
+        if runtime_dir is None:
+            runtime_value = os.environ.get("XDG_RUNTIME_DIR")
+            if not runtime_value:
+                raise OSError("XDG_RUNTIME_DIR is required")
+            base = Path(runtime_value)
+        else:
+            base = Path(runtime_dir)
         self._runtime_dir = base / "nativerelay"
         self._socket_path = self._runtime_dir / "broker.sock"
         self._listener: socket.socket | None = None
