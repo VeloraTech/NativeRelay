@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from ctypes import wintypes
 
 from nativerelay.privacy.broker_protocol import frame
@@ -96,6 +97,49 @@ class WindowsNamedPipeBrokerTests(unittest.TestCase):
             server.close()
             worker.join(timeout=3)
             self.assertFalse(worker.is_alive())
+
+
+
+class WindowsBrokerDependencyWiringTests(unittest.TestCase):
+    def test_host_dependencies_reach_windows_connection_and_persist_grant(self):
+        import json
+        from nativerelay.privacy.grants import ConsumerIdentity
+        from nativerelay.privacy import windows_ipc
+
+        identity = ConsumerIdentity(
+            consumer_id="sha256:" + "b" * 64, pid=88, user_id="sid:test/session:1",
+            executable="C:/Program Files/Requester/app.exe",
+            executable_sha256="b" * 64, process_instance="pid:88/created:100",
+        )
+        class Provider:
+            def identify(self):
+                return identity
+        class Presenter:
+            def present(self, peer, request):
+                return peer == identity
+        class Store:
+            def __init__(self):
+                self.payload = None
+            def load(self):
+                return self.payload
+            def save(self, payload):
+                self.payload = payload
+
+        store = Store()
+        request = {
+            "version": 1, "operation": "request_grant",
+            "permission": "network.identity.read", "kinds": ["ip"],
+            "interfaces": [], "ttl_seconds": 300, "one_time": True,
+        }
+        with patch.object(windows_ipc, "_read_frame", return_value=json.dumps(request).encode()):
+            with patch.object(windows_ipc, "_write_frame") as write:
+                with patch("nativerelay.privacy.windows_ipc.WindowsNamedPipeIdentityProvider", return_value=Provider()):
+                    windows_ipc._handle_connection(
+                        object(), 123, presenter=Presenter(), state_store=store
+                    )
+        self.assertIsNotNone(store.payload)
+        response = json.loads(write.call_args.args[2].decode())
+        self.assertTrue(response["granted"])
 
 
 if __name__ == "__main__":
