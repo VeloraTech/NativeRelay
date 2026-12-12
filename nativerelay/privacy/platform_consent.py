@@ -1,0 +1,241 @@
+"""OS-authenticated consent adapters for sensitive network identity access.
+
+Linux delegates authentication UI and decision to the active Polkit agent.
+Windows requests credential re-authentication on the Windows secure desktop.
+No Python-drawn window is used as an authorization signal.
+"""
+from __future__ import annotations
+
+import ctypes
+import os
+import shutil
+import subprocess
+import sys
+from ctypes import wintypes
+
+from .grants import ConsumerIdentity, NetworkIdentityRequest
+
+POLKIT_ACTION_ID = "org.nativerelay.network-identity.read"
+POLKIT_POLICY_PATH = "packaging/polkit/org.nativerelay.network-identity.read.policy"
+
+
+class PlatformConsentUnavailable(RuntimeError):
+    """The OS authentication facility is unavailable or could not be trusted."""
+
+
+class PolkitConsentPresenter:
+    """Use the active system Polkit authentication agent; never draw our own UI."""
+
+    def __init__(self, *, timeout_seconds: int = 120, pkcheck_path: str | None = None):
+        if sys.platform != "linux":
+            raise OSError("Polkit consent is available only on Linux")
+        if type(timeout_seconds) is not int or not 10 <= timeout_seconds <= 300:
+            raise ValueError("timeout_seconds must be between 10 and 300")
+        self.timeout_seconds = timeout_seconds
+        self.pkcheck_path = pkcheck_path or shutil.which("pkcheck")
+        if not self.pkcheck_path or not os.path.isabs(self.pkcheck_path):
+            raise PlatformConsentUnavailable("pkcheck is unavailable")
+
+    def preflight(self) -> None:
+        result = subprocess.run(
+            [self.pkcheck_path, "--version"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, timeout=5, check=False,
+            env={"PATH": "/usr/bin:/bin", "LANG": "C"},
+        )
+        if result.returncode != 0:
+            raise PlatformConsentUnavailable("Polkit client preflight failed")
+
+    def present(self, identity: ConsumerIdentity, request: NetworkIdentityRequest) -> bool:
+        if identity.pid <= 0 or not identity.user_id.startswith("uid:"):
+            return False
+        # Polkit obtains the process subject from the kernel, not from a UI value.
+        # The active desktop's registered Polkit agent renders the authentication UI.
+        command = [
+            self.pkcheck_path,
+            "--action-id", POLKIT_ACTION_ID,
+            "--process", str(identity.pid),
+            "--allow-user-interaction",
+        ]
+        try:
+            result = subprocess.run(
+                command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, timeout=self.timeout_seconds,
+                check=False, env={"PATH": "/usr/bin:/bin", "LANG": "C"},
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return result.returncode == 0
+
+
+class _CREDUI_INFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("hwndParent", wintypes.HWND),
+        ("pszMessageText", wintypes.LPCWSTR),
+        ("pszCaptionText", wintypes.LPCWSTR),
+        ("hbmBanner", wintypes.HBITMAP),
+    ]
+
+
+class WindowsSecureCredentialPresenter:
+    """Re-authenticate the current Windows account using the OS secure prompt.
+
+    CREDUIWIN_SECURE_PROMPT requests that Windows display the credential dialog
+    on the secure desktop. Credentials are used only for LogonUser verification,
+    then the returned authentication buffer is zeroed and freed.
+    """
+
+    CREDUIWIN_GENERIC = 0x00000001
+    CREDUIWIN_SECURE_PROMPT = 0x00010000
+    LOGON32_LOGON_INTERACTIVE = 2
+    LOGON32_PROVIDER_DEFAULT = 0
+    TOKEN_QUERY = 0x0008
+    TOKEN_USER_CLASS = 1
+
+    def __init__(self, *, timeout_seconds: int = 120):
+        if sys.platform != "win32":
+            raise OSError("Windows secure credential consent is available only on Windows")
+        if type(timeout_seconds) is not int or not 10 <= timeout_seconds <= 300:
+            raise ValueError("timeout_seconds must be between 10 and 300")
+        self.timeout_seconds = timeout_seconds
+
+    def preflight(self) -> None:
+        # Resolve required OS APIs before the broker starts accepting requests.
+        ctypes.WinDLL("credui.dll", use_last_error=True)
+        ctypes.WinDLL("advapi32.dll", use_last_error=True)
+
+    def present(self, identity: ConsumerIdentity, request: NetworkIdentityRequest) -> bool:
+        if not identity.user_id.startswith("sid:"):
+            return False
+        credui = ctypes.WinDLL("credui.dll", use_last_error=True)
+        advapi = ctypes.WinDLL("advapi32.dll", use_last_error=True)
+        kernel = ctypes.WinDLL("kernel32.dll", use_last_error=True)
+
+        prompt = credui.CredUIPromptForWindowsCredentialsW
+        prompt.argtypes = [
+            ctypes.POINTER(_CREDUI_INFO), wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
+            wintypes.LPVOID, wintypes.ULONG, ctypes.POINTER(wintypes.LPVOID),
+            ctypes.POINTER(wintypes.ULONG), ctypes.POINTER(wintypes.BOOL), wintypes.DWORD,
+        ]
+        prompt.restype = wintypes.DWORD
+        unpack = credui.CredUnPackAuthenticationBufferW
+        unpack.argtypes = [
+            wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+            wintypes.LPWSTR, ctypes.POINTER(wintypes.ULONG),
+            wintypes.LPWSTR, ctypes.POINTER(wintypes.ULONG),
+            wintypes.LPWSTR, ctypes.POINTER(wintypes.ULONG),
+        ]
+        unpack.restype = wintypes.BOOL
+        free = credui.CredUIFreeCredentialsBuffer
+        free.argtypes = [wintypes.LPVOID]
+        free.restype = wintypes.DWORD
+        advapi.LogonUserW.argtypes = [
+            wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR,
+            wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE),
+        ]
+        advapi.LogonUserW.restype = wintypes.BOOL
+        advapi.GetTokenInformation.argtypes = [
+            wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        advapi.GetTokenInformation.restype = wintypes.BOOL
+        advapi.ConvertSidToStringSidW.argtypes = [
+            wintypes.LPVOID, ctypes.POINTER(wintypes.LPWSTR),
+        ]
+        advapi.ConvertSidToStringSidW.restype = wintypes.BOOL
+        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel.CloseHandle.restype = wintypes.BOOL
+        kernel.LocalFree.argtypes = [wintypes.HLOCAL]
+        kernel.LocalFree.restype = wintypes.HLOCAL
+
+        kinds = ", ".join(sorted(request.kinds))
+        interfaces = ", ".join(sorted(request.interfaces)) or "all interfaces"
+        message = (
+            "NativeRelay requires Windows account verification before granting "
+            "network identity access.\n\n"
+            f"Application: {identity.executable}\n"
+            f"SHA-256: {identity.executable_sha256}\n"
+            f"Permission: {request.permission}\n"
+            f"Data: {kinds}\nInterfaces: {interfaces}\n"
+            f"Duration: {request.ttl_seconds} seconds\n"
+            f"Use: {'one read' if request.one_time else 'until expiry or revocation'}\n\n"
+            "Enter credentials for the Windows account shown. Credentials are "
+            "not saved by NativeRelay."
+        )
+        info = _CREDUI_INFO(
+            ctypes.sizeof(_CREDUI_INFO), None, message,
+            "NativeRelay — Verify your identity", None,
+        )
+        auth_package = wintypes.DWORD()
+        auth_buffer = wintypes.LPVOID()
+        auth_size = wintypes.ULONG()
+        save = wintypes.BOOL(False)
+        status = prompt(
+            ctypes.byref(info), 0, ctypes.byref(auth_package), None, 0,
+            ctypes.byref(auth_buffer), ctypes.byref(auth_size), ctypes.byref(save),
+            self.CREDUIWIN_GENERIC | self.CREDUIWIN_SECURE_PROMPT,
+        )
+        if status != 0 or not auth_buffer:
+            return False
+
+        token = wintypes.HANDLE()
+        sid_ptr = wintypes.LPWSTR()
+        password_buffer = None
+        try:
+            user_len = wintypes.ULONG(256)
+            domain_len = wintypes.ULONG(256)
+            password_len = wintypes.ULONG(1024)
+            username = ctypes.create_unicode_buffer(user_len.value)
+            domain = ctypes.create_unicode_buffer(domain_len.value)
+            password_buffer = ctypes.create_unicode_buffer(password_len.value)
+            ok = unpack(
+                0, auth_buffer, auth_size.value,
+                username, ctypes.byref(user_len),
+                domain, ctypes.byref(domain_len),
+                password_buffer, ctypes.byref(password_len),
+            )
+            if not ok:
+                return False
+            if not advapi.LogonUserW(
+                username.value, domain.value or None, password_buffer.value,
+                self.LOGON32_LOGON_INTERACTIVE, self.LOGON32_PROVIDER_DEFAULT,
+                ctypes.byref(token),
+            ):
+                return False
+
+            required = wintypes.DWORD()
+            advapi.GetTokenInformation(token, self.TOKEN_USER_CLASS, None, 0, ctypes.byref(required))
+            if not required.value:
+                return False
+            token_data = ctypes.create_string_buffer(required.value)
+            if not advapi.GetTokenInformation(
+                token, self.TOKEN_USER_CLASS, token_data, required.value, ctypes.byref(required)
+            ):
+                return False
+            sid = ctypes.cast(token_data, ctypes.POINTER(ctypes.c_void_p))[0]
+            if not advapi.ConvertSidToStringSidW(sid, ctypes.byref(sid_ptr)):
+                return False
+            return f"sid:{ctypes.wstring_at(sid_ptr)}/session:" in identity.user_id and (
+                identity.user_id.split("/session:", 1)[0] == f"sid:{ctypes.wstring_at(sid_ptr)}"
+            )
+        finally:
+            if password_buffer is not None:
+                ctypes.memset(password_buffer, 0, ctypes.sizeof(password_buffer))
+            if token.value:
+                kernel.CloseHandle(token)
+            if sid_ptr.value:
+                kernel.LocalFree(ctypes.cast(sid_ptr, wintypes.HLOCAL))
+            if auth_buffer:
+                # CredUI owns this allocation and releases it with its own API.
+                ctypes.memset(auth_buffer, 0, auth_size.value)
+                free(auth_buffer)
+
+
+def create_platform_consent_presenter():
+    system = sys.platform
+    if system == "win32":
+        return WindowsSecureCredentialPresenter()
+    if system.startswith("linux"):
+        return PolkitConsentPresenter()
+    raise PlatformConsentUnavailable("platform-authenticated consent is not supported on this OS")
