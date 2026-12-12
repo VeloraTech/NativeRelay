@@ -97,7 +97,9 @@ The event contract does not require consumers to import a platform collector at 
 ## Hardware API verification
 
 The hardware API is implemented for Windows and Linux, with a macOS adapter
-whose field coverage remains platform-dependent. The maintainer has exercised
+whose field coverage remains platform-dependent. Resource snapshot calls wait
+for initial CPU/disk/network rate samples by default; consumers can request an
+immediate partial snapshot and inspect per-metric availability states. The maintainer has exercised
 hardware/resource snapshots on a physical Windows 10 machine: CPU, memory,
 battery, disk, network and thermal-zone temperature readings were observed working. See the [hardware support matrix](docs/hardware-support-matrix.md)
 and [validation evidence](docs/hardware-validation.md) for exact test scope.
