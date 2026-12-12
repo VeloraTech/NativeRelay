@@ -7,8 +7,8 @@ consent presenter and the single-writer protected grant store.
 from __future__ import annotations
 
 import platform
-import sys
 import signal
+import sys
 
 from .consent import TkConsentPresenter
 from .protected_state import ProtectedGrantStateStore
@@ -33,28 +33,32 @@ def _build_server():
 
 def main() -> int:
     server = None
-    stopped = threading.Event()
 
     def stop(_signum=None, _frame=None):
-        stopped.set()
         if server is not None:
             server.close()
 
     try:
         server = _build_server()
         server.start()
-        if hasattr(signal_module := __import__("signal"), "SIGTERM"):
-            signal_module.signal(signal_module.SIGTERM, stop)
-        if hasattr(signal_module, "SIGINT"):
-            signal_module.signal(signal_module.SIGINT, stop)
-        print("NativeRelay privacy broker listening; consent is required for every grant.", file=sys.stderr)
+        if hasattr(signal, "SIGTERM"):
+            signal.signal(signal.SIGTERM, stop)
+        if hasattr(signal, "SIGINT"):
+            signal.signal(signal.SIGINT, stop)
+        print(
+            "NativeRelay privacy broker listening; explicit desktop consent is required.",
+            file=sys.stderr,
+        )
         server.serve_forever()
         return 0
     except KeyboardInterrupt:
         return 0
     except Exception as exc:
         # Do not print request contents or peer identity data.
-        print(f"nativerelay-broker: startup or runtime failure ({type(exc).__name__})", file=sys.stderr)
+        print(
+            f"nativerelay-broker: startup or runtime failure ({type(exc).__name__})",
+            file=sys.stderr,
+        )
         return 3
     finally:
         if server is not None:
