@@ -60,6 +60,12 @@ class PolkitConsentPresenter:
             self.pkcheck_path,
             "--action-id", POLKIT_ACTION_ID,
             "--process", str(identity.pid),
+            "--detail", "application=" + identity.executable,
+            "--detail", "sha256=" + identity.executable_sha256,
+            "--detail", "permission=" + request.permission,
+            "--detail", "kinds=" + ",".join(sorted(request.kinds)),
+            "--detail", "interfaces=" + (",".join(sorted(request.interfaces)) or "all"),
+            "--detail", "ttl_seconds=" + str(request.ttl_seconds),
             "--allow-user-interaction",
         ]
         try:
@@ -98,12 +104,9 @@ class WindowsSecureCredentialPresenter:
     TOKEN_QUERY = 0x0008
     TOKEN_USER_CLASS = 1
 
-    def __init__(self, *, timeout_seconds: int = 120):
+    def __init__(self):
         if sys.platform != "win32":
             raise OSError("Windows secure credential consent is available only on Windows")
-        if type(timeout_seconds) is not int or not 10 <= timeout_seconds <= 300:
-            raise ValueError("timeout_seconds must be between 10 and 300")
-        self.timeout_seconds = timeout_seconds
 
     def preflight(self) -> None:
         # Resolve required OS APIs before the broker starts accepting requests.
@@ -207,7 +210,7 @@ class WindowsSecureCredentialPresenter:
             if not ok:
                 return False
             if not advapi.LogonUserW(
-                username.value, domain.value or None, password_buffer.value,
+                username.value, domain.value or None, password_buffer,
                 self.LOGON32_LOGON_INTERACTIVE, self.LOGON32_PROVIDER_DEFAULT,
                 ctypes.byref(token),
             ):
