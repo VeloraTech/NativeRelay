@@ -63,11 +63,15 @@ own their listening endpoints and accepted server-side connections, apply
 bounded length-prefixed framing, reject caller-supplied identity fields, and
 derive peer identity from the accepted connection. The Windows pipe DACL is
 restricted to the current user and LocalSystem, and remote clients are rejected.
-Both presenters are hard-disabled (`None`), so all requests are denied. There
-is no NativeRelay-owned consent UI or production presenter. Until the trusted
-host and UI exist, production raw-identity access must remain disabled. A
-Python caller must never be allowed to supply its own identity provider,
-broker, or approval decision.
+The host installs a NativeRelay-owned modal desktop consent window. It shows
+OS-derived executable path and hash, process instance, user/session, exact
+permission, identifier kinds, interfaces, lifetime and use limit. Denial,
+window close, timeout, UI failure, identity mismatch, or peer exit during the
+prompt all deny. This is an application-owned desktop surface, not a kernel
+secure-desktop prompt; same-user malware capable of spoofing desktop windows
+remains in the threat model. It must not be described as resistant to a
+compromised user session. A Python caller must never supply its own identity
+provider, broker, presenter, or approval decision.
 
 The production broker must own the IPC listener, derive PID, executable
 identity, user/session, and process-instance data from the OS (including
