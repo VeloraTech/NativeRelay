@@ -90,6 +90,7 @@ The event contract does not require consumers to import a platform collector at 
 - [Linux support and limits](docs/linux-support.md)
 - [Platform support](docs/platform-support.md)
 - [Privacy](docs/privacy.md)
+- [Network identity and privacy](docs/network-identity-privacy.md)
 - [Development and testing](docs/development.md)
 - [Roadmap](ROADMAP.md)
 - [Design principles](docs/design-principles.md)
