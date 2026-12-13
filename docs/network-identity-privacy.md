@@ -56,7 +56,7 @@ These are per-user interactive brokers, not LocalSystem/root services. They inte
 
 The internal native collector supports:
 
-- Linux: interface enumeration, IPv4 addresses via interface ioctl, IPv6 addresses from `/proc/net/if_inet6`, and MAC addresses from sysfs. Tentative and DAD-failed IPv6 addresses are excluded.
+- Linux: interface enumeration, the primary IPv4 address via interface ioctl, IPv6 addresses from `/proc/net/if_inet6`, and MAC addresses from sysfs. Tentative and DAD-failed IPv6 addresses are excluded.
 - Windows: active non-loopback adapters, IPv4/IPv6 unicast addresses, and physical MAC addresses via `GetAdaptersAddresses`.
 
 The strict version-1 IPC protocol supports two operations:
