@@ -119,6 +119,27 @@ class BrokerCollectionBoundaryTests(unittest.TestCase):
         self.assertTrue(allowed["granted"])
         self.assertEqual(self.calls, [(frozenset({"ip"}), frozenset({"wlan0"}))])
 
+
+    def test_changed_process_identity_denies_before_collector(self):
+        grant_id = self.issue()
+        self.provider.identify = lambda: ConsumerIdentity(
+            consumer_id=IDENTITY.consumer_id, pid=999,
+            user_id=IDENTITY.user_id, executable=IDENTITY.executable,
+            executable_sha256=IDENTITY.executable_sha256,
+            process_instance="different-process-instance",
+        )
+        denied = self.read(grant_id)
+        self.assertFalse(denied["granted"])
+        self.assertEqual(self.calls, [])
+
+    def test_missing_protected_state_never_issues_grant(self):
+        response = json.loads(process_request(
+            grant_request(), identity_provider=self.provider,
+            presenter=self.presenter, state_store=None, collector=self.collector,
+        ))
+        self.assertFalse(response["granted"])
+        self.assertEqual(self.calls, [])
+
     def test_kind_scope_is_enforced_before_collection(self):
         grant_id = self.issue(kinds=("ip",))
         denied = self.read(grant_id, kinds=("mac",))
