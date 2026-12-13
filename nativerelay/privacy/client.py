@@ -78,21 +78,32 @@ def _exchange_windows(payload: bytes) -> bytes:
         raise BrokerClientError(f"could not connect to NativeRelay (Windows error {ctypes.get_last_error()})")
     try:
         outgoing = frame(payload)
-        written = wintypes.DWORD()
-        buffer = ctypes.create_string_buffer(outgoing)
-        if not kernel.WriteFile(handle, buffer, len(outgoing), ctypes.byref(written), None) or written.value != len(outgoing):
-            raise BrokerClientError("could not write request to NativeRelay")
-        header = ctypes.create_string_buffer(4)
-        read = wintypes.DWORD()
-        if not kernel.ReadFile(handle, header, 4, ctypes.byref(read), None) or read.value != 4:
-            raise BrokerClientError("could not read NativeRelay response header")
-        size = int.from_bytes(header.raw, "big")
+        offset = 0
+        while offset < len(outgoing):
+            written = wintypes.DWORD()
+            chunk = ctypes.create_string_buffer(outgoing[offset:])
+            if not kernel.WriteFile(
+                handle, chunk, len(outgoing) - offset, ctypes.byref(written), None
+            ) or written.value == 0:
+                raise BrokerClientError("could not write request to NativeRelay")
+            offset += written.value
+
+        def read_exact(size: int) -> bytes:
+            result = bytearray()
+            while len(result) < size:
+                chunk = ctypes.create_string_buffer(size - len(result))
+                read = wintypes.DWORD()
+                if not kernel.ReadFile(
+                    handle, chunk, size - len(result), ctypes.byref(read), None
+                ) or read.value == 0:
+                    raise BrokerClientError("could not read NativeRelay response")
+                result.extend(chunk.raw[:read.value])
+            return bytes(result)
+
+        size = int.from_bytes(read_exact(4), "big")
         if size < 1 or size > MAX_MESSAGE_BYTES:
             raise BrokerClientError("NativeRelay returned an invalid frame")
-        response = ctypes.create_string_buffer(size)
-        if not kernel.ReadFile(handle, response, size, ctypes.byref(read), None) or read.value != size:
-            raise BrokerClientError("could not read NativeRelay response")
-        return response.raw[:size]
+        return read_exact(size)
     finally:
         kernel.CloseHandle(handle)
 
