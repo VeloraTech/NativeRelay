@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import platform
 import signal
+import socket
+import os
 import sys
 
 from .platform_consent import create_platform_consent_presenter
@@ -15,6 +17,28 @@ from .protected_state import ProtectedGrantStateStore
 from .secret_store import create_platform_secret_store
 from .linux_ipc import LinuxUnixBrokerServer
 from .windows_ipc import WindowsNamedPipeBrokerServer
+
+
+def _preflight_linux_peer_pidfd() -> None:
+    """Require kernel peer-pidfd support before exposing the Linux listener."""
+    if not hasattr(socket, "SO_PEERCRED"):
+        raise OSError("Linux SO_PEERCRED support is unavailable")
+    left, right = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        pidfd = left.getsockopt(socket.SOL_SOCKET, 77)  # SO_PEERPIDFD, Linux 6.5+
+        if isinstance(pidfd, bytes):
+            import struct
+            pidfd = struct.unpack("i", pidfd)[0]
+        if not isinstance(pidfd, int) or pidfd < 0:
+            raise OSError("kernel did not return a peer pidfd")
+        try:
+            if os.readlink(f"/proc/self/fd/{pidfd}") != "anon_inode:[pidfd]":
+                raise OSError("kernel peer-pidfd result is not a pidfd")
+        finally:
+            os.close(pidfd)
+    finally:
+        left.close()
+        right.close()
 
 
 def _build_server():
@@ -27,6 +51,7 @@ def _build_server():
     presenter.preflight()
     system = platform.system()
     if system == "Linux":
+        _preflight_linux_peer_pidfd()
         return LinuxUnixBrokerServer(presenter=presenter, state_store=state_store)
     if system == "Windows":
         return WindowsNamedPipeBrokerServer(presenter=presenter, state_store=state_store)
