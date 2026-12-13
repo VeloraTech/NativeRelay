@@ -4,9 +4,12 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 POLICY_DIR="/usr/share/polkit-1/actions"
-BROKER="${HOME}/.local/bin/nativerelay-broker"
+VENV="${HOME}/.local/share/nativerelay/venv"
+BROKER="$VENV/bin/nativerelay-broker"
 
-python3 -m pip install --user --upgrade "$ROOT"
+mkdir -p "$(dirname -- "$VENV")"
+python3 -m venv "$VENV"
+"$VENV/bin/python" -m pip install --upgrade "$ROOT"
 if [ ! -x "$BROKER" ]; then
   echo "NativeRelay broker executable was not installed at $BROKER." >&2
   exit 2
