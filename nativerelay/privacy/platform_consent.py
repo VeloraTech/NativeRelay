@@ -72,10 +72,13 @@ class PolkitConsentPresenter:
             "--process", str(identity.pid),
             "--detail", "application=" + identity.executable,
             "--detail", "sha256=" + identity.executable_sha256,
+            "--detail", "process_instance=" + identity.process_instance,
+            "--detail", "user_session=" + identity.user_id,
             "--detail", "permission=" + request.permission,
             "--detail", "kinds=" + ",".join(sorted(request.kinds)),
             "--detail", "interfaces=" + (",".join(sorted(request.interfaces)) or "all"),
             "--detail", "ttl_seconds=" + str(request.ttl_seconds),
+            "--detail", "one_time=" + str(request.one_time).lower(),
             "--allow-user-interaction",
         ]
         try:
@@ -186,6 +189,8 @@ class WindowsSecureCredentialPresenter:
             "network identity access.\n\n"
             f"Application: {identity.executable}\n"
             f"SHA-256: {identity.executable_sha256}\n"
+            f"Process: PID {identity.pid} ({identity.process_instance})\n"
+            f"User/session: {identity.user_id}\n"
             f"Permission: {request.permission}\n"
             f"Data: {kinds}\nInterfaces: {interfaces}\n"
             f"Duration: {request.ttl_seconds} seconds\n"
