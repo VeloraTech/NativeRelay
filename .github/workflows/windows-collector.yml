@@ -51,4 +51,5 @@ jobs:
           faulthandler.dump_traceback_later(45, repeat=True);
           suite = unittest.TestLoader().discover('tests');
           result = unittest.TextTestRunner(verbosity=2).run(suite);
+          faulthandler.cancel_dump_traceback_later();
           sys.exit(not result.wasSuccessful())"
