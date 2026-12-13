@@ -14,6 +14,8 @@ must be treated as sensitive metadata.
 
 The pseudonymization API requires an injected OS-protected `SecretStore`. No
 plaintext or in-memory production fallback is provided. The `network.identity.read` grant flow is brokered through the NativeRelay-owned
-host and OS-protected state. Raw network-interface collection and enforcement
-at a raw-identity access API are not implemented or exposed. See
+host and OS-protected state. Linux uses Polkit authentication; Windows uses the
+Windows secure-desktop credential prompt. Raw network-interface collection is
+internal to the broker and can return values only after grant authorization,
+identity binding, scope validation and durable one-time-use accounting. See
 [Network Identity and Privacy](network-identity-privacy.md).
