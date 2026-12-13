@@ -39,7 +39,8 @@ class PolkitConsentPresenter:
 
     def preflight(self) -> None:
         try:
-            policy = open(self.policy_path, "r", encoding="utf-8").read()
+            with open(self.policy_path, "r", encoding="utf-8") as policy_file:
+                policy = policy_file.read()
         except OSError as exc:
             raise PlatformConsentUnavailable("NativeRelay Polkit policy is not installed") from exc
         if POLKIT_ACTION_ID not in policy or "<allow_active>auth_self</allow_active>" not in policy:
@@ -219,7 +220,7 @@ class WindowsSecureCredentialPresenter:
             if not ok:
                 return False
             if not advapi.LogonUserW(
-                username.value, domain.value or None, password_buffer,
+                username.value, domain.value or None, ctypes.cast(password_buffer, wintypes.LPCWSTR),
                 self.LOGON32_LOGON_INTERACTIVE, self.LOGON32_PROVIDER_DEFAULT,
                 ctypes.byref(token),
             ):
