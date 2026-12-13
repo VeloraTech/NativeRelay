@@ -23,6 +23,8 @@ def process_request(
 ) -> bytes:
     """Process one request. The collector is unreachable until grant checks pass."""
     request = decode_request(payload)
+    if state_store is None:
+        return encode_response(granted=False, reason="protected_state_unavailable")
     broker = TrustedLocalConsentBroker(
         identity_provider=identity_provider,
         presenter=presenter,
