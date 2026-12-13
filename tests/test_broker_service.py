@@ -37,6 +37,9 @@ class MemorySecrets:
             self.values[name] = factory()
         return self.values[name]
 
+    def set_secret(self, name, value):
+        self.values[name] = value
+
 
 class MemoryState:
     def __init__(self):
