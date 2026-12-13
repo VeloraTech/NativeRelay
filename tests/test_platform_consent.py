@@ -1,5 +1,6 @@
 """Tests for OS-authenticated consent adapter selection and invocation."""
 import sys
+import os
 import unittest
 from unittest.mock import patch, Mock
 
@@ -14,13 +15,14 @@ from nativerelay.privacy.grants import ConsumerIdentity, NetworkIdentityRequest
 
 IDENTITY = ConsumerIdentity(
     consumer_id="sha256:" + "c" * 64, pid=4321,
-    user_id="uid:1000", executable="/usr/bin/consumer",
+    user_id=f"uid:{os.getuid()}" if hasattr(os, "getuid") else "uid:1000", executable="/usr/bin/consumer",
     executable_sha256="c" * 64, process_instance="boot:x/pid:4321/start:1",
 )
 REQUEST = NetworkIdentityRequest(kinds=frozenset({"ip"}), interfaces=frozenset({"wlan0"}))
 
 
 class PlatformConsentTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Polkit is Linux-only")
     @patch("nativerelay.privacy.platform_consent.subprocess.run")
     def test_polkit_uses_os_agent_and_kernel_process_subject(self, run):
         run.return_value = Mock(returncode=0)
@@ -36,6 +38,7 @@ class PlatformConsentTests(unittest.TestCase):
         self.assertEqual(kwargs["stdin"], -3)  # DEVNULL
         self.assertEqual(kwargs["timeout"], 120)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Polkit is Linux-only")
     @patch("nativerelay.privacy.platform_consent.subprocess.run")
     def test_polkit_denial_and_timeout_fail_closed(self, run):
         presenter = object.__new__(PolkitConsentPresenter)
