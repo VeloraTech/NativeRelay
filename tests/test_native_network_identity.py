@@ -13,7 +13,7 @@ from nativerelay.privacy.native_network_identity import (
 
 class NativeNetworkIdentityTests(unittest.TestCase):
     def test_native_collector_returns_only_requested_fields(self):
-        records = _collect_network_identity(kinds={"ip"}, interfaces=())
+        records = __collect_network_identity(kinds={"ip"}, interfaces=())
         self.assertIsInstance(records, list)
         for record in records:
             self.assertEqual(set(record), {"interface", "ip"})
@@ -22,7 +22,7 @@ class NativeNetworkIdentityTests(unittest.TestCase):
                 ipaddress.ip_address(address)
 
     def test_mac_values_are_canonical(self):
-        records = collect_network_identity(kinds={"mac"}, interfaces=())
+        records = _collect_network_identity(kinds={"mac"}, interfaces=())
         self.assertIsInstance(records, list)
         for record in records:
             self.assertEqual(set(record), {"interface", "mac"})
@@ -30,18 +30,18 @@ class NativeNetworkIdentityTests(unittest.TestCase):
 
     def test_unknown_interface_is_rejected(self):
         with self.assertRaises((ValueError, NetworkIdentityCollectionError)):
-            collect_network_identity(kinds={"ip"}, interfaces={"__nativerelay_missing__"})
+            _collect_network_identity(kinds={"ip"}, interfaces={"__nativerelay_missing__"})
 
     def test_invalid_kinds_are_rejected_before_os_access(self):
         with self.assertRaises(ValueError):
-            collect_network_identity(kinds={"hostname"})
+            _collect_network_identity(kinds={"hostname"})
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux-specific interface selection")
     def test_linux_loopback_selection_is_scoped(self):
         names = {name for _index, name in socket.if_nameindex()}
         if "lo" not in names:
             self.skipTest("loopback interface is unavailable")
-        records = collect_network_identity(kinds={"ip"}, interfaces={"lo"})
+        records = _collect_network_identity(kinds={"ip"}, interfaces={"lo"})
         self.assertTrue(all(item["interface"] == "lo" for item in records))
 
 
