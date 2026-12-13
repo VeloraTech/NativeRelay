@@ -1,136 +1,97 @@
 # Network Identity and Privacy
 
-Status: privacy primitives, OS secret-store adapters, fail-closed grant policy, consent orchestration, and Linux/Windows peer-identity providers are implemented. Linux Unix-domain and Windows named-pipe IPC transports now provide strict length-prefixed request framing and derive peer identity from accepted server-side connections. The Windows pipe uses a protected DACL for the current user and LocalSystem, rejects remote clients, and reserves its first pipe instance. A NativeRelay-owned broker host now wires the protected grant-state store and consent presenter into both IPC transports. Live network-interface collection remains outstanding.
+Status: the Linux and Windows broker paths now have OS-authenticated consent adapters, per-user lifecycle installers, a grant-bound raw identity read operation, and native interface collectors. These paths are implemented in source and covered by automated tests. Real desktop authentication and hardware/network-specific behavior still require interactive validation on both operating systems. macOS is not supported by this broker.
 
 ## Permission boundary
 
-Raw network identifiers are sensitive data. Access to raw IP and MAC addresses
-must use the separate permission:
+Raw IP and MAC addresses are sensitive data. They are not part of ordinary hardware profiles, resource snapshots, or the default telemetry API.
+
+The separate permission is:
 
 `network.identity.read`
 
-Ordinary hardware-profile and resource-snapshot access must not expose raw IP
-or MAC addresses. The permission must be enforced by every access path,
-including future CLI, IPC and MCP interfaces.
+A requester must obtain a grant through the NativeRelay-owned broker, then submit that grant ID on a separate read request. The broker derives the caller identity from the accepted server-side IPC connection, restores grant state from the OS-protected vault, verifies the exact process identity and requested kinds/interfaces, durably consumes one-time authorization, and only then invokes the internal native collector. Raw values are returned only in the successful authorized read response.
 
-## Default representation
+The raw collector is deliberately not exported from `nativerelay.privacy`. It is an internal broker implementation module. Ordinary collectors remain metadata-only.
 
-Where a consumer needs stable comparison without learning the identifier,
-NativeRelay may provide an app-scoped pseudonym generated with HMAC-SHA-256.
-The key is unique per consumer namespace. The same identifier is stable for
-that consumer while its key remains available; different consumer namespaces
-produce unrelated tokens.
+## OS-authenticated consent
 
-A token is a pseudonym, not encryption. It cannot be reversed without the
-secret key, but it remains linkable within its application namespace. Consumers
-must still treat it as potentially sensitive data.
+### Linux: Polkit
 
-The initial implementation is in `nativerelay.privacy.network_identity`.
-It requires a `SecretStore` implementation and intentionally has no plaintext
-or in-memory production fallback.
+The broker delegates authentication to the active system Polkit agent using `pkcheck --allow-user-interaction` and the OS-derived requester PID. The action is `org.nativerelay.network-identity.read`. The included policy requires active-session user authentication (`auth_self`) and denies inactive sessions and all other users by default. The broker passes application path, executable SHA-256, permission, kinds, interfaces and lifetime as Polkit request details. No Tk or Python-drawn window is used as an approval signal.
 
-## Identity and threat model
+Install the action file to `/usr/share/polkit-1/actions/` as root. A registered Polkit authentication agent must be running in the user's desktop session. If `pkcheck`, the policy, the agent, or authentication is unavailable, the broker denies.
 
-An `app_id` is currently a key namespace, not proof of the caller's identity.
-A caller-supplied identifier must never be treated as authentication. The
-broker binds consent to an OS-derived executable/process identity and an exact
-request. An embedded Python API alone cannot provide a security boundary
-against arbitrary code running as the same user.
+### Windows: secure-desktop credential reauthentication
 
-## Consent and grant policy
+The broker calls `CredUIPromptForWindowsCredentialsW` with `CREDUIWIN_SECURE_PROMPT`, requesting the Windows secure desktop. The dialog shows the requesting executable, its SHA-256, permission, identifier kinds, interfaces, grant duration and use limit. Credentials are verified with `LogonUserW`; the authenticated SID and broker session must match the OS-derived requester identity. Password and authentication buffers are zeroed before release and are never persisted by NativeRelay.
 
-`nativerelay.privacy.grants.GrantManager` provides the central policy core, and
-`nativerelay.privacy.consent.TrustedLocalConsentBroker` binds a UI decision to a
-freshly observed peer identity and exact request:
+This currently verifies Windows account credentials. Windows Hello and smart-card flows have not been validated. The OS credential prompt remains open until the user responds or cancels; Windows does not use the Linux Polkit timeout path.
 
-- requires both a trusted consent broker and an OS-derived consumer identity provider; otherwise it denies;
-- binds each approval to the exact consumer identity and exact request;
-- scopes grants by permission, IP/MAC kind, and optionally interface;
-- enforces a maximum 24-hour lifetime, supports one-time grants, and supports immediate revocation;
-- records metadata-only audit events; raw network values are not accepted by the audit API.
+Neither adapter trusts a boolean or UI result supplied by the requesting process. A failed, cancelled, mismatched, unavailable or unsupported authentication path denies.
 
-A Linux-side identity provider is now available for a trusted broker: it reads
-kernel-supplied Unix-socket peer credentials and requires Linux `SO_PEERPIDFD`
-to pin the exact peer process while resolving its executable hash, UID, and
-process-instance metadata. It fails closed when the kernel does not support
-peer pidfds (Linux 6.5+). The broker must pass only the server-side accepted
-socket; a requester-supplied PID is never accepted. Windows named-pipe peer
-identity resolution is implemented as a building block, and the Windows named-pipe listener now owns its server-side pipe handle.
+## Broker installation and lifecycle
 
-This is deliberately **not yet a production-complete security boundary**. The NativeRelay broker host creates the OS-protected state store once and owns one platform listener. The listener handles one request at a time, serializing all grant mutations against the single-writer store. Both IPC transports
-own their listening endpoints and accepted server-side connections, apply
-bounded length-prefixed framing, reject caller-supplied identity fields, and
-derive peer identity from the accepted connection. The Windows pipe DACL is
-restricted to the current user and LocalSystem, and remote clients are rejected.
-The host installs a NativeRelay-owned modal desktop consent window. It shows
-OS-derived executable path and hash, process instance, user/session, exact
-permission, identifier kinds, interfaces, lifetime and use limit. Denial,
-window close, timeout, UI failure, identity mismatch, or peer exit during the
-prompt all deny. This is an application-owned desktop surface, not a kernel
-secure-desktop prompt; same-user malware capable of spoofing desktop windows
-remains in the threat model. It must not be described as resistant to a
-compromised user session. A Python caller must never supply its own identity
-provider, broker, presenter, or approval decision.
+### Linux
 
-The production broker must own the IPC listener, derive PID, executable
-identity, user/session, and process-instance data from the OS (including
-PID-reuse protection), then show consent in a NativeRelay-controlled surface.
-The consent coordinator denies when no presenter exists or identity cannot be
-revalidated. Linux has a peer-identity provider
-for this broker; Windows has a named-pipe identity provider. Both providers are building blocks only; the trusted broker must own the accepted server-side IPC handle and prevent requesters from constructing or replacing the identity provider. It must be isolated from the
-requesting process; an embedded Python API alone cannot enforce this boundary.
+`packaging/linux/install-broker.sh` installs the current checkout into the user's Python environment, installs the Polkit action with administrator authorization, and enables `nativerelay-broker.service` as a systemd user service. The unit runs in the user's interactive session, uses a private runtime directory and umask, restarts after failures, and applies systemd sandbox restrictions. Manage it with:
 
-## Broker host operation
+```sh
+systemctl --user status nativerelay-broker
+systemctl --user restart nativerelay-broker
+journalctl --user -u nativerelay-broker -f
+```
 
-Install the package in the intended user environment and launch
-`nativerelay-broker` from that interactive desktop session. Linux requires a
-private `XDG_RUNTIME_DIR` and an active Secret Service session (`secret-tool`);
-Windows uses the current user's DPAPI-protected store and named pipe. The host
-refuses to bind its listener if the vault or Tk desktop preflight fails. The
-consent window is intentionally a desktop application dialog, not an OS
-secure-desktop prompt. Do not enable raw identity collection on systems where
-same-user UI spoofing or a compromised user session is in scope.
+Uninstall the user service with `packaging/linux/uninstall-broker.sh`. The system Polkit action is left installed and can be removed by an administrator if desired.
 
-## Protected grant persistence
+### Windows
 
-`nativerelay.privacy.protected_state.ProtectedGrantStateStore` stores the grant-state payload as a secret through the OS-backed `SecretStore` adapter. The payload is versioned, size-bounded, schema-checked, and verified after writes. `GrantManager` can restore and persist grant scope, process identity, expiry, one-time-use state, revocation, and a bounded metadata-only audit trail. It does not persist raw IP/MAC values. Corrupt state or unavailable protected storage must fail closed. The NativeRelay broker host now passes this store to both IPC listeners. Each listener processes one request at a time, preserving the store's single-writer contract.
+Run `packaging/windows/Install-NativeRelayBroker.ps1` from an elevated or normal PowerShell session as appropriate for the current-user Python installation. It installs the checkout into the current user's Python environment and registers a Task Scheduler task that starts the broker at interactive logon, runs with a limited user token, ignores duplicate instances and restarts after failures.
 
-## Remaining security work
+Manage it in Task Scheduler under **NativeRelay Privacy Broker**. Remove it with `packaging/windows/Uninstall-NativeRelayBroker.ps1`.
 
-The broker now implements explicit approval, OS-derived consumer identity,
-least-privilege request scope, bounded expiry, one-time grants, revocation,
-metadata-only audit and OS-protected grant-state persistence. Remaining work:
+These are per-user interactive brokers, not LocalSystem/root services. They intentionally retain the logged-in user's OS secret-store and desktop authentication context. Lifecycle restart and filesystem/pipe permissions reduce accidental exposure, but a compromised same-user account can still modify its own user service/task or replace user-owned program files. Code signing and a separately privileged host-integrity boundary remain future hardening.
 
-- replace or augment the Tk desktop dialog with a platform-authenticated
-  consent surface where protection against same-user UI spoofing is required;
-- install and harden the broker lifecycle, and authenticate the broker host
-  against same-user process substitution;
-- add the raw network-interface collector and enforce grant authorization at
-  the only code path capable of returning raw identifiers (not yet implemented);
-- validate Linux and Windows in real interactive user sessions, and validate
-  macOS Keychain/IPC only after macOS support is added;
-- retain OS-protected per-consumer HMAC keys and fail closed on storage errors.
+## Native collection and IPC
 
-MCP and other transports must call the same authorization layer; they must not
-implement a parallel permission check or bypass it.
+The internal native collector supports:
 
-## Platform storage requirements
+- Linux: interface enumeration, IPv4 addresses via interface ioctl, IPv6 addresses from `/proc/net/if_inet6`, and MAC addresses from sysfs. Tentative and DAD-failed IPv6 addresses are excluded.
+- Windows: active non-loopback adapters, IPv4/IPv6 unicast addresses, and physical MAC addresses via `GetAdaptersAddresses`.
 
-The current adapters are exposed from `nativerelay.privacy`:
+The strict version-1 IPC protocol supports two operations:
 
-- Windows: `WindowsDPAPISecretStore` uses DPAPI CurrentUser protection and
-  stores only encrypted blobs under the user's LocalAppData directory.
-- macOS: `MacOSKeychainSecretStore` uses the login Keychain through the system
-  `security` utility.
-- Linux: `LinuxSecretServiceStore` uses Secret Service through `secret-tool`
-  (provided by libsecret-tools).
-- `create_platform_secret_store()` selects the current platform backend and
-  fails closed if its protected facility is unavailable.
+1. `request_grant`: asks for a platform-authenticated grant and returns a grant ID only.
+2. `read_identity`: supplies the grant ID and requested kinds/interfaces. The broker verifies the OS peer identity and scope, persists one-time use consumption, and only then collects and returns raw values.
 
-The base implementation serializes get-or-create with a per-user inter-process
-lock so concurrent NativeRelay processes do not generate competing keys.
-There is no plaintext or in-memory fallback. Linux requires an active Secret
-Service session; macOS may require Keychain authorization; Windows DPAPI keys
-are tied to the current Windows user profile. These platform adapters still
-need live testing on their native operating systems before being treated as
-release-validated.
+Unknown fields, duplicate JSON keys, caller-supplied identity assertions, malformed grant IDs, out-of-scope kinds/interfaces, expired/revoked grants, storage errors, and collector failures all fail closed. A one-time grant is consumed once per complete collection operation, including a request for both IP and MAC.
+
+The client helpers are `request_network_identity_grant()` and `read_network_identity()`. An interactive end-to-end smoke test is provided at `scripts/network_identity_smoke.py`. Raw values are intentionally printed by that explicit smoke-test script only after the broker grants the read.
+
+## Automated and interactive validation
+
+Automated tests cover protocol validation, denial before collector invocation, process identity binding, interface/kind scope, one-time consumption across IP+MAC, collector output validation, platform consent adapter invocation, and packaging composition. GitHub Actions Windows and Linux workflows must pass on the current branch head.
+
+Run the real interactive smoke test separately on each supported OS:
+
+```sh
+python scripts/network_identity_smoke.py
+```
+
+The test should display the native OS authentication UI. Approve it to receive the current active interface values; cancel or deny it and confirm no values are returned. Then run it again and confirm a new one-time grant is required. Also test a specific interface with `--interfaces wlan0` (Linux) or the exact Windows adapter friendly name.
+
+A CI pass does not substitute for these desktop tests. In particular, Linux requires a running Polkit agent and a kernel supporting `SO_PEERPIDFD`; Windows requires the secure-desktop credential prompt, DPAPI and named-pipe tests to run in an actual interactive user session.
+
+## Storage and pseudonyms
+
+Grant metadata and per-consumer HMAC keys remain protected by the OS secret store. The grant-state payload contains no raw network values. Pseudonyms generated by `NetworkIdentityVault` are app-scoped, stable while the protected key remains available, and still linkable within that namespace.
+
+## Remaining work
+
+- Complete interactive desktop testing on current Linux distributions with their Polkit agents and on supported Windows versions.
+- Validate Windows Hello/smart-card compatibility or document password-only reauthentication as the supported contract.
+- Sign and protect broker binaries/install locations, and add a separately privileged broker-host integrity boundary if protection against same-user compromise is required.
+- Add macOS broker IPC, Keychain validation and an OS-native consent flow before claiming macOS support.
+- Continue security review of platform API bindings and collector behavior across adapter types, VPNs, virtual interfaces, IPv6 scopes and unusual interface names.
+
+MCP and any future transports must call the same broker authorization boundary. They must not import or invoke the internal raw collector directly.
