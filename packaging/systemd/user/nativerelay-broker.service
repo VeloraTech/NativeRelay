@@ -1,0 +1,37 @@
+[Unit]
+Description=NativeRelay network identity privacy broker
+Documentation=https://github.com/VeloraTech/NativeRelay
+After=graphical-session.target dbus.service
+Wants=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/share/nativerelay/venv/bin/nativerelay-broker
+Restart=on-failure
+RestartSec=3
+StartLimitIntervalSec=60
+StartLimitBurst=5
+RuntimeDirectory=nativerelay
+RuntimeDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%t/nativerelay
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+SystemCallArchitectures=native
+LockPersonality=true
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

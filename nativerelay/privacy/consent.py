@@ -1,0 +1,55 @@
+"""Trusted consent orchestration and NativeRelay-owned local consent UI.
+
+The presenter runs only inside the NativeRelay broker host. It is not a CLI
+prompt and no requesting process can provide a presenter or approval value.
+"""
+from __future__ import annotations
+
+from typing import Protocol
+
+from .grants import (
+    ConsumerIdentity,
+    ConsumerIdentityProvider,
+    ConsentDecision,
+    NetworkIdentityRequest,
+)
+
+
+class ConsentPresenter(Protocol):
+    """NativeRelay-owned UI adapter that returns only an explicit user choice."""
+
+    def present(self, identity: ConsumerIdentity, request: NetworkIdentityRequest) -> bool:
+        """Show the exact consumer and requested scope, then return the user's choice."""
+        ...
+
+
+class TrustedLocalConsentBroker:
+    """Bind consent to the peer identity observed by the trusted broker host."""
+
+    def __init__(
+        self,
+        *,
+        identity_provider: ConsumerIdentityProvider,
+        presenter: ConsentPresenter | None,
+    ) -> None:
+        self._identity_provider = identity_provider
+        self._presenter = presenter
+
+    def request_consent(
+        self, identity: ConsumerIdentity, request: NetworkIdentityRequest
+    ) -> ConsentDecision:
+        if self._presenter is None:
+            return ConsentDecision(False, identity, request)
+        try:
+            observed_identity = self._identity_provider.identify()
+            if observed_identity != identity:
+                return ConsentDecision(False, observed_identity, request)
+            approved = self._presenter.present(observed_identity, request)
+            # Re-resolve after the human delay. This detects exit/PID reuse while
+            # the dialog was open and binds approval to the still-live peer.
+            current_identity = self._identity_provider.identify()
+            if current_identity != observed_identity or approved is not True:
+                return ConsentDecision(False, current_identity, request)
+            return ConsentDecision(True, current_identity, request)
+        except Exception:
+            return ConsentDecision(False, identity, request)

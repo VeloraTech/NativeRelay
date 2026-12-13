@@ -35,7 +35,7 @@ def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
         content = b"Wheel-Version: 1.0\nGenerator: nativerelay.build\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
         wheel.writestr(wheel_file, content); record.append(_record_row(wheel_file, content))
         entrypoints = f"{dist}/entry_points.txt"
-        content = b"[console_scripts]\nnativerelay = nativerelay.cli:main\n"
+        content = b"[console_scripts]\nnativerelay = nativerelay.cli:main\nnativerelay-broker = nativerelay.privacy.broker_host:main\n"
         wheel.writestr(entrypoints, content); record.append(_record_row(entrypoints, content))
         record_path = f"{dist}/RECORD"
         record.append((record_path, "", ""))
