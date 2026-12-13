@@ -179,6 +179,28 @@ def _write_frame(kernel32, handle: int, payload: bytes) -> None:
         offset += written.value
 
 
+def _wait_for_response_consumed(kernel32, handle: int) -> None:
+    """Do not disconnect while the client still has response bytes to read.
+
+    DisconnectNamedPipe discards unread data. Give a cooperative client a
+    bounded window to consume the response; a client that never reads cannot
+    hold the single-instance broker indefinitely.
+    """
+    deadline = time.monotonic() + _SOCKET_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        available = wintypes.DWORD()
+        if not kernel32.PeekNamedPipe(
+            wintypes.HANDLE(handle), None, 0, None, ctypes.byref(available), None
+        ):
+            error = ctypes.get_last_error()
+            if error in (_ERROR_BROKEN_PIPE, _ERROR_NO_DATA, _ERROR_PIPE_NOT_CONNECTED):
+                return
+            raise OSError(error, "PeekNamedPipe failed while awaiting response consumption")
+        if available.value == 0:
+            return
+        time.sleep(0.01)
+
+
 def _handle_connection(kernel32, handle: int, *, presenter=None, state_store=None, secret_store=None) -> None:
     try:
         payload = _read_frame(kernel32, handle)
@@ -307,7 +329,9 @@ class WindowsNamedPipeBrokerServer:
                     with self._lock:
                         self._active_handle = None
                     if not self._stop.is_set():
-                        kernel32.DisconnectNamedPipe(wintypes.HANDLE(handle))
+                        _wait_for_response_consumed(kernel32, handle)
+                        if not self._stop.is_set():
+                            kernel32.DisconnectNamedPipe(wintypes.HANDLE(handle))
         finally:
             self._serve_thread_id = None
             self.close()
