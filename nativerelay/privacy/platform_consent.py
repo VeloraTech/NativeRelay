@@ -47,6 +47,8 @@ class PolkitConsentPresenter:
             raise PlatformConsentUnavailable("Polkit client preflight failed")
 
     def present(self, identity: ConsumerIdentity, request: NetworkIdentityRequest) -> bool:
+        if not sys.platform.startswith("linux"):
+            return False
         if identity.pid <= 0 or not identity.user_id.startswith("uid:"):
             return False
         try:
