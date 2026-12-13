@@ -33,6 +33,12 @@ class WindowsNamedPipeBrokerTests(unittest.TestCase):
             ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID,
         ]
         kernel32.ReadFile.restype = wintypes.BOOL
+        kernel32.PeekNamedPipe.argtypes = [
+            wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD),
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        kernel32.PeekNamedPipe.restype = wintypes.BOOL
         kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
         kernel32.CloseHandle.restype = wintypes.BOOL
 
@@ -81,21 +87,34 @@ class WindowsNamedPipeBrokerTests(unittest.TestCase):
             ))
             self.assertEqual(written.value, len(payload))
 
-            header = ctypes.create_string_buffer(4)
-            read = wintypes.DWORD()
-            self.assertTrue(kernel32.ReadFile(
-                client, header, 4, ctypes.byref(read), None
-            ))
-            self.assertEqual(read.value, 4)
-            response_size = int.from_bytes(header.raw, "big")
+            def read_exact(count):
+                result = bytearray()
+                deadline = time.monotonic() + 3
+                while len(result) < count:
+                    self.assertLess(time.monotonic(), deadline, "timed out waiting for named-pipe response")
+                    available = wintypes.DWORD()
+                    self.assertTrue(kernel32.PeekNamedPipe(
+                        client, None, 0, None, ctypes.byref(available), None
+                    ), f"PeekNamedPipe failed: {ctypes.get_last_error()}")
+                    if available.value == 0:
+                        time.sleep(0.01)
+                        continue
+                    take = min(count - len(result), available.value)
+                    chunk = ctypes.create_string_buffer(take)
+                    read = wintypes.DWORD()
+                    self.assertTrue(kernel32.ReadFile(
+                        client, chunk, take, ctypes.byref(read), None
+                    ), f"ReadFile failed: {ctypes.get_last_error()}")
+                    self.assertGreater(read.value, 0, "named pipe closed before response completed")
+                    result.extend(chunk.raw[:read.value])
+                return bytes(result)
+
+            header = read_exact(4)
+            response_size = int.from_bytes(header, "big")
             self.assertGreater(response_size, 0)
             self.assertLessEqual(response_size, 4096)
-            response_buffer = ctypes.create_string_buffer(response_size)
-            self.assertTrue(kernel32.ReadFile(
-                client, response_buffer, response_size, ctypes.byref(read), None
-            ))
-            self.assertEqual(read.value, response_size)
-            response = json.loads(response_buffer.raw[:read.value].decode("utf-8"))
+            response_payload = read_exact(response_size)
+            response = json.loads(response_payload.decode("utf-8"))
             self.assertFalse(response["granted"])
             self.assertIsNone(response["grant_id"])
             self.assertEqual(response["reason"], "consent_or_storage_denied")
