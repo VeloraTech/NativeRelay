@@ -26,17 +26,24 @@ class PlatformConsentUnavailable(RuntimeError):
 class PolkitConsentPresenter:
     """Use the active system Polkit authentication agent; never draw our own UI."""
 
-    def __init__(self, *, timeout_seconds: int = 120, pkcheck_path: str | None = None):
+    def __init__(self, *, timeout_seconds: int = 120, pkcheck_path: str | None = None, policy_path: str = "/usr/share/polkit-1/actions/org.nativerelay.network-identity.read.policy"):
         if sys.platform != "linux":
             raise OSError("Polkit consent is available only on Linux")
         if type(timeout_seconds) is not int or not 10 <= timeout_seconds <= 300:
             raise ValueError("timeout_seconds must be between 10 and 300")
         self.timeout_seconds = timeout_seconds
         self.pkcheck_path = pkcheck_path or shutil.which("pkcheck")
+        self.policy_path = policy_path
         if not self.pkcheck_path or not os.path.isabs(self.pkcheck_path):
             raise PlatformConsentUnavailable("pkcheck is unavailable")
 
     def preflight(self) -> None:
+        try:
+            policy = open(self.policy_path, "r", encoding="utf-8").read()
+        except OSError as exc:
+            raise PlatformConsentUnavailable("NativeRelay Polkit policy is not installed") from exc
+        if POLKIT_ACTION_ID not in policy or "<allow_active>auth_self</allow_active>" not in policy:
+            raise PlatformConsentUnavailable("NativeRelay Polkit policy is invalid or too permissive")
         result = subprocess.run(
             [self.pkcheck_path, "--version"],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
