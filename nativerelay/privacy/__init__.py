@@ -27,9 +27,6 @@ from .platform_consent import (
     PlatformConsentUnavailable, create_platform_consent_presenter,
 )
 from .client import BrokerClientError, request_network_identity_grant, read_network_identity
-from .native_network_identity import (
-    NetworkIdentityCollectionError, collect_network_identity,
-)
 from .protected_state import ProtectedGrantStateStore
 from .grants import (
     AuditRecord,
