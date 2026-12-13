@@ -37,7 +37,15 @@ class WindowsNamedPipeBrokerTests(unittest.TestCase):
         kernel32.CloseHandle.restype = wintypes.BOOL
 
         pipe_name = rf"\\.\pipe\NativeRelay.Tests.{threading.get_ident()}"
-        server = WindowsNamedPipeBrokerServer(pipe_name=pipe_name)
+        class TestStateStore:
+            def load(self):
+                return None
+            def save(self, payload):
+                self.payload = payload
+
+        server = WindowsNamedPipeBrokerServer(
+            pipe_name=pipe_name, state_store=TestStateStore()
+        )
         server.start()
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
