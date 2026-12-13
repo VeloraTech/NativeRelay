@@ -28,11 +28,11 @@ def process_request(payload: bytes, *, identity_provider, presenter, state_store
         return encode_response(granted=False, reason="unsupported_request")
     if not manager.authorize_collection(request.grant_id, permission=permission, kinds=request.kinds, interfaces=request.interfaces):
         return encode_response(granted=False, reason="grant_authorization_denied")
+    if isinstance(request, NetworkIdentityTokenReadRequest) and secret_store is None:
+        return encode_response(granted=False, reason="protected_secret_store_unavailable")
     identities = collector(kinds=request.kinds, interfaces=request.interfaces)
     if isinstance(request, NetworkIdentityReadRequest):
         return encode_identity_response(identities)
-    if secret_store is None:
-        return encode_response(granted=False, reason="protected_secret_store_unavailable")
     try:
         namespace = _consumer_namespace(identity_provider.identify())
         vault = NetworkIdentityVault(secret_store)

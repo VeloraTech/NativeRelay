@@ -21,11 +21,16 @@ class PublicApiTests(unittest.TestCase):
 
     def test_privacy_package_exports_only_consumer_facing_operations(self):
         expected = {
+            "NETWORK_IDENTITY_TOKEN_READ_PERMISSION",
             "NETWORK_IDENTITY_READ_PERMISSION",
             "NetworkIdentityToken",
             "NetworkIdentityVault",
             "SecretStore",
             "BrokerClientError",
+            "request_network_identity_token_grant",
+            "read_network_identity_tokens",
+            "request_raw_network_identity_grant",
+            "read_raw_network_identity",
             "request_network_identity_grant",
             "read_network_identity",
         }
