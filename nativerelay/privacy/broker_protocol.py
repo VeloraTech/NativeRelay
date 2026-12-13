@@ -30,6 +30,13 @@ class NetworkIdentityReadRequest:
     interfaces: frozenset[str]
 
 
+@dataclass(frozen=True)
+class NetworkIdentityTokenReadRequest:
+    grant_id: str
+    kinds: frozenset[str]
+    interfaces: frozenset[str]
+
+
 def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
@@ -78,7 +85,7 @@ def decode_request(payload: bytes):
         except (TypeError, ValueError) as exc:
             raise BrokerProtocolError("invalid grant scope") from exc
 
-    if data.get("operation") == "read_identity":
+    if data.get("operation") in {"read_identity", "read_identity_tokens"}:
         if set(data) != _READ_FIELDS:
             raise BrokerProtocolError("identity read fields do not match protocol")
         grant_id = data["grant_id"]
@@ -94,6 +101,8 @@ def decode_request(payload: bytes):
             raise BrokerProtocolError("invalid or duplicate identifier kinds")
         if len(interfaces) != len(data["interfaces"]) or any(not x or len(x) > 128 for x in interfaces):
             raise BrokerProtocolError("invalid interface names")
+        if data["operation"] == "read_identity_tokens":
+            return NetworkIdentityTokenReadRequest(grant_id, kinds, interfaces)
         return NetworkIdentityReadRequest(grant_id, kinds, interfaces)
 
     raise BrokerProtocolError("unsupported operation")
@@ -118,6 +127,14 @@ def encode_identity_response(identities: list[dict[str, object]]) -> bytes:
     }, separators=(",", ":"), sort_keys=True).encode("utf-8")
     if not payload or len(payload) > MAX_MESSAGE_BYTES:
         raise BrokerProtocolError("authorized identity response exceeds the protocol limit")
+    return payload
+
+
+def encode_identity_token_response(identities: list[dict[str, object]]) -> bytes:
+    """Encode pseudonymous identifiers; raw values must never enter this payload."""
+    payload = json.dumps({"version": PROTOCOL_VERSION, "granted": True, "identity_tokens": identities}, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    if not payload or len(payload) > MAX_MESSAGE_BYTES:
+        raise BrokerProtocolError("identity token response exceeds the protocol limit")
     return payload
 
 

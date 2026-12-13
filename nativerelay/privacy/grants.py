@@ -15,7 +15,10 @@ import uuid
 from dataclasses import dataclass
 from typing import Callable, Protocol
 
-from .network_identity import NETWORK_IDENTITY_READ_PERMISSION
+from .network_identity import (
+    NETWORK_IDENTITY_READ_PERMISSION,
+    NETWORK_IDENTITY_TOKEN_READ_PERMISSION,
+)
 
 
 _ALLOWED_KINDS = frozenset({"ip", "mac"})
@@ -68,7 +71,7 @@ class NetworkIdentityRequest:
         object.__setattr__(self, "interfaces", interfaces)
         if not isinstance(self.one_time, bool):
             raise ValueError("one_time must be a boolean")
-        if self.permission != NETWORK_IDENTITY_READ_PERMISSION:
+        if self.permission not in {NETWORK_IDENTITY_READ_PERMISSION, NETWORK_IDENTITY_TOKEN_READ_PERMISSION}:
             raise ValueError("unsupported permission")
         if not kinds or not kinds.issubset(_ALLOWED_KINDS):
             raise ValueError("kinds must contain only 'ip' and/or 'mac'")

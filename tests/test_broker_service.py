@@ -4,7 +4,7 @@ import unittest
 
 from nativerelay.privacy.broker_service import process_request
 from nativerelay.privacy.grants import ConsumerIdentity
-from nativerelay.privacy.broker_protocol import frame
+from nativerelay.privacy.network_identity import NETWORK_IDENTITY_TOKEN_READ_PERMISSION
 
 
 IDENTITY = ConsumerIdentity(
@@ -24,7 +24,18 @@ class IdentityProvider:
 
 class Consent:
     def present(self, identity, request):
-        return identity == IDENTITY and request.permission == "network.identity.read"
+        return identity == IDENTITY and request.permission in {"network.identity.read", NETWORK_IDENTITY_TOKEN_READ_PERMISSION}
+
+
+class MemorySecrets:
+    def __init__(self):
+        self.values = {}
+    def get_secret(self, name):
+        return self.values.get(name)
+    def get_or_create_secret(self, name, factory):
+        if name not in self.values:
+            self.values[name] = factory()
+        return self.values[name]
 
 
 class MemoryState:
@@ -38,18 +49,18 @@ class MemoryState:
         self.payload = payload
 
 
-def grant_request(*, kinds=("ip", "mac"), interfaces=(), one_time=True):
+def grant_request(*, permission="network.identity.read", kinds=("ip", "mac"), interfaces=(), one_time=True):
     return json.dumps({
         "version": 1, "operation": "request_grant",
-        "permission": "network.identity.read",
+        "permission": permission,
         "kinds": list(kinds), "interfaces": list(interfaces),
         "ttl_seconds": 300, "one_time": one_time,
     }).encode()
 
 
-def read_request(grant_id, *, kinds=("ip", "mac"), interfaces=()):
+def read_request(grant_id, *, operation="read_identity", kinds=("ip", "mac"), interfaces=()):
     return json.dumps({
-        "version": 1, "operation": "read_identity",
+        "version": 1, "operation": operation,
         "grant_id": grant_id, "kinds": list(kinds),
         "interfaces": list(interfaces),
     }).encode()
@@ -60,6 +71,7 @@ class BrokerCollectionBoundaryTests(unittest.TestCase):
         self.provider = IdentityProvider()
         self.presenter = Consent()
         self.store = MemoryState()
+        self.secrets = MemorySecrets()
         self.calls = []
 
     def collector(self, *, kinds, interfaces):
@@ -75,7 +87,7 @@ class BrokerCollectionBoundaryTests(unittest.TestCase):
         response = process_request(
             grant_request(**kwargs),
             identity_provider=self.provider, presenter=self.presenter,
-            state_store=self.store, collector=self.collector,
+            state_store=self.store, secret_store=self.secrets, collector=self.collector,
         )
         data = json.loads(response)
         self.assertTrue(data["granted"])
@@ -86,8 +98,29 @@ class BrokerCollectionBoundaryTests(unittest.TestCase):
         return json.loads(process_request(
             read_request(grant_id, **kwargs),
             identity_provider=self.provider, presenter=self.presenter,
-            state_store=self.store, collector=self.collector,
+            state_store=self.store, secret_store=self.secrets, collector=self.collector,
         ))
+
+    def test_token_read_returns_only_pseudonyms_and_never_raw_values(self):
+        grant_id = self.issue(permission=NETWORK_IDENTITY_TOKEN_READ_PERMISSION)
+        response = self.read(grant_id, operation="read_identity_tokens")
+        self.assertTrue(response["granted"])
+        encoded = json.dumps(response)
+        self.assertNotIn("192.0.2.10", encoded)
+        self.assertNotIn("02:00:00:00:00:01", encoded)
+        record = response["identity_tokens"][0]
+        self.assertTrue(record["ip"][0].startswith("nrid:v1:"))
+        self.assertTrue(record["mac"].startswith("nrid:v1:"))
+
+    def test_token_is_stable_across_grants_for_same_os_consumer(self):
+        first = self.read(self.issue(permission=NETWORK_IDENTITY_TOKEN_READ_PERMISSION), operation="read_identity_tokens")
+        second = self.read(self.issue(permission=NETWORK_IDENTITY_TOKEN_READ_PERMISSION), operation="read_identity_tokens")
+        self.assertEqual(first["identity_tokens"], second["identity_tokens"])
+
+    def test_token_grant_cannot_authorize_raw_read(self):
+        grant_id = self.issue(permission=NETWORK_IDENTITY_TOKEN_READ_PERMISSION)
+        self.assertFalse(self.read(grant_id, operation="read_identity")["granted"])
+        self.assertEqual(self.calls, [])
 
     def test_raw_values_are_not_collected_before_a_valid_grant(self):
         response = self.read("0" * 32)

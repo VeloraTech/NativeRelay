@@ -179,13 +179,13 @@ def _write_frame(kernel32, handle: int, payload: bytes) -> None:
         offset += written.value
 
 
-def _handle_connection(kernel32, handle: int, *, presenter=None, state_store=None) -> None:
+def _handle_connection(kernel32, handle: int, *, presenter=None, state_store=None, secret_store=None) -> None:
     try:
         payload = _read_frame(kernel32, handle)
         identity_provider = WindowsNamedPipeIdentityProvider(handle)
         response = process_request(
             payload, identity_provider=identity_provider,
-            presenter=presenter, state_store=state_store,
+            presenter=presenter, state_store=state_store, secret_store=secret_store,
         )
     except (BrokerProtocolError, OSError, RuntimeError, ValueError, TimeoutError, RecursionError):
         response = encode_response(
@@ -201,7 +201,7 @@ def _handle_connection(kernel32, handle: int, *, presenter=None, state_store=Non
 class WindowsNamedPipeBrokerServer:
     """Single-instance, per-user Windows named-pipe broker listener."""
 
-    def __init__(self, *, pipe_name: str = _DEFAULT_PIPE_NAME, presenter=None, state_store=None) -> None:
+    def __init__(self, *, pipe_name: str = _DEFAULT_PIPE_NAME, presenter=None, state_store=None, secret_store=None) -> None:
         if sys.platform != "win32":
             raise OSError("Windows named-pipe broker is only available on Windows")
         if (not isinstance(pipe_name, str) or not pipe_name.startswith(_PIPE_PREFIX)
@@ -211,6 +211,7 @@ class WindowsNamedPipeBrokerServer:
         self._pipe_name = pipe_name
         self._presenter = presenter
         self._state_store = state_store
+        self._secret_store = secret_store
         self._handle: int | None = None
         self._active_handle: int | None = None
         self._lock = threading.RLock()
@@ -292,7 +293,7 @@ class WindowsNamedPipeBrokerServer:
             with self._lock:
                 self._active_handle = handle
             try:
-                _handle_connection(kernel32, handle, presenter=self._presenter, state_store=self._state_store)
+                _handle_connection(kernel32, handle, presenter=self._presenter, state_store=self._state_store, secret_store=self._secret_store)
             finally:
                 with self._lock:
                     self._active_handle = None

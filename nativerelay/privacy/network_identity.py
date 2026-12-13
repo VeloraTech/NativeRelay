@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Callable, Protocol, runtime_checkable
 
 
+NETWORK_IDENTITY_TOKEN_READ_PERMISSION = "network.identity.token.read"
 NETWORK_IDENTITY_READ_PERMISSION = "network.identity.read"
 _KEY_PREFIX = "nativerelay/network-identity/v1/"
 _KEY_BYTES = 32

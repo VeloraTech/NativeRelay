@@ -6,7 +6,7 @@ File paths, executable paths, PIDs, parent PIDs, and event times can still be se
 
 ## Network identity
 
-Network identity is a separate, opt-in API; it is never added to the ordinary hardware profile or event schema. Consumer-facing imports are provided by `nativerelay.privacy`: `request_network_identity_grant()` and `read_network_identity()` use the local consent broker, while `NetworkIdentityVault` and `NetworkIdentityToken` provide the app-scoped pseudonym primitives. Broker servers, grant managers, OS consent presenters and native collectors are internal implementation components and are not package-level consumer exports.
+Network identity is a separate, opt-in API; it is never added to the ordinary hardware profile or event schema. Consumer-facing imports are provided by `nativerelay.privacy`: the preferred `request_network_identity_token_grant()` and `read_network_identity_tokens()` use the local consent broker and return pseudonyms only. Raw disclosure requires the separate `request_raw_network_identity_grant()` and `read_raw_network_identity()` flow. `NetworkIdentityVault` and `NetworkIdentityToken` provide the pseudonym primitives. Broker servers, grant managers, OS consent presenters and native collectors are internal implementation components and are not package-level consumer exports.
 
 Raw IP and MAC addresses are not part of the ordinary hardware profile. NativeRelay's
 initial network-identity privacy primitives provide app-scoped HMAC-SHA-256

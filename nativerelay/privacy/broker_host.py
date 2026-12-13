@@ -52,9 +52,9 @@ def _build_server():
     system = platform.system()
     if system == "Linux":
         _preflight_linux_peer_pidfd()
-        return LinuxUnixBrokerServer(presenter=presenter, state_store=state_store)
+        return LinuxUnixBrokerServer(presenter=presenter, state_store=state_store, secret_store=secret_store)
     if system == "Windows":
-        return WindowsNamedPipeBrokerServer(presenter=presenter, state_store=state_store)
+        return WindowsNamedPipeBrokerServer(presenter=presenter, state_store=state_store, secret_store=secret_store)
     raise OSError("the network-identity broker supports Linux and Windows only")
 
 
