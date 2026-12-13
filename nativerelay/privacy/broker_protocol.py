@@ -63,6 +63,8 @@ def decode_request(payload: bytes):
             raise BrokerProtocolError("kinds must be a list of strings")
         if not isinstance(data["interfaces"], list) or not all(type(v) is str for v in data["interfaces"]):
             raise BrokerProtocolError("interfaces must be a list of strings")
+        if len(set(data["kinds"])) != len(data["kinds"]) or len(set(data["interfaces"])) != len(data["interfaces"]):
+            raise BrokerProtocolError("duplicate kinds or interface scopes are not allowed")
         if type(data["ttl_seconds"]) is not int or type(data["one_time"]) is not bool:
             raise BrokerProtocolError("invalid grant lifetime or use limit")
         try:
@@ -88,8 +90,8 @@ def decode_request(payload: bytes):
                 or not all(type(v) is str for v in data["interfaces"])):
             raise BrokerProtocolError("invalid identity read scope")
         kinds, interfaces = frozenset(data["kinds"]), frozenset(data["interfaces"])
-        if not kinds.issubset({"ip", "mac"}) or not kinds:
-            raise BrokerProtocolError("invalid identifier kinds")
+        if not kinds.issubset({"ip", "mac"}) or not kinds or len(kinds) != len(data["kinds"]):
+            raise BrokerProtocolError("invalid or duplicate identifier kinds")
         if len(interfaces) != len(data["interfaces"]) or any(not x or len(x) > 128 for x in interfaces):
             raise BrokerProtocolError("invalid interface names")
         return NetworkIdentityReadRequest(grant_id, kinds, interfaces)
