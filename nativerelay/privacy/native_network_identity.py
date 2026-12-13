@@ -17,7 +17,7 @@ class NetworkIdentityCollectionError(RuntimeError):
     """The native OS collector could not safely enumerate network interfaces."""
 
 
-def collect_network_identity(
+def _collect_network_identity(
     *, kinds: Iterable[str], interfaces: Iterable[str] = ()
 ) -> list[dict[str, object]]:
     requested_kinds = frozenset(kinds)
