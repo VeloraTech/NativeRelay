@@ -146,7 +146,7 @@ def _collect_windows(kinds: frozenset[str], selected: frozenset[str]) -> list[di
         # Operationally down and loopback interfaces are not useful identities.
         if item.OperStatus == 1 and item.IfType != 24 and (not selected or name in selected):
             record: dict[str, object] = {"interface": name}
-            if "mac" in kinds and 0 < item.PhysicalAddressLength <= 8:
+            if "mac" in kinds and item.PhysicalAddressLength == 6:
                 raw_mac = bytes(item.PhysicalAddress[:item.PhysicalAddressLength])
                 if len(raw_mac) >= 6:
                     record["mac"] = ":".join(f"{part:02x}" for part in raw_mac[:6])
