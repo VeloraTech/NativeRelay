@@ -2,8 +2,26 @@ name: Linux collector validation
 
 on:
   push:
+    branches: [main]
+    paths:
+      - '**.py'
+      - 'tests/**'
+      - 'pyproject.toml'
+      - 'requirements*.txt'
+      - '.github/workflows/**'
   pull_request:
+    branches: [main]
+    paths:
+      - '**.py'
+      - 'tests/**'
+      - 'pyproject.toml'
+      - 'requirements*.txt'
+      - '.github/workflows/**'
   workflow_dispatch:
+
+concurrency:
+  group: nativerelay-linux-collector-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

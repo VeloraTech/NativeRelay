@@ -5,6 +5,10 @@ on:
     tags:
       - "v*"
 
+concurrency:
+  group: nativerelay-pypi-publish-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
