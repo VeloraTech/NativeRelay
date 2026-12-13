@@ -6,7 +6,7 @@ Wants=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=%h/.local/bin/nativerelay-broker
+ExecStart=%h/.local/share/nativerelay/venv/bin/nativerelay-broker
 Restart=on-failure
 RestartSec=3
 StartLimitIntervalSec=60
