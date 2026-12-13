@@ -155,7 +155,7 @@ def _collect_windows(kinds: frozenset[str], selected: frozenset[str]) -> list[di
                 unicast = item.FirstUnicastAddress
                 while unicast:
                     sockaddr = unicast.contents.Address.lpSockaddr
-                    if sockaddr:
+                    if sockaddr and unicast.contents.DadState in (3, 4):
                         family = ctypes.cast(sockaddr, ctypes.POINTER(ctypes.c_ushort)).contents.value
                         if family == socket.AF_INET:
                             raw = ctypes.string_at(sockaddr + 4, 4)
