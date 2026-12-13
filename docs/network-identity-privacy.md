@@ -18,7 +18,7 @@ The raw collector is deliberately not exported from `nativerelay.privacy`. It is
 
 ### Linux: Polkit
 
-The broker delegates authentication to the active system Polkit agent using `pkcheck --allow-user-interaction` and the OS-derived requester PID. The action is `org.nativerelay.network-identity.read`. The included policy requires active-session user authentication (`auth_self`) and denies inactive sessions and all other users by default. The broker passes application path, executable SHA-256, permission, kinds, interfaces and lifetime as Polkit request details. No Tk or Python-drawn window is used as an approval signal.
+The broker delegates authentication to the active system Polkit agent using `pkcheck --allow-user-interaction` and the OS-derived requester PID. The action is `org.nativerelay.network-identity.read`. The included policy requires active-session user authentication (`auth_self`) and denies inactive sessions and all other users by default. The broker passes application path, executable SHA-256, permission, kinds, interfaces and lifetime as Polkit request details. No Tk or Python-drawn window is used as an approval signal. Polkit verifies the authorization decision through its daemon and registered agent, but Linux does not provide one universal secure-desktop guarantee across desktop environments; a compromised session or credential-phishing overlay remains a residual risk.
 
 Install the action file to `/usr/share/polkit-1/actions/` as root. A registered Polkit authentication agent must be running in the user's desktop session. If `pkcheck`, the policy, the agent, or authentication is unavailable, the broker denies.
 
@@ -28,7 +28,7 @@ The broker calls `CredUIPromptForWindowsCredentialsW` with `CREDUIWIN_SECURE_PRO
 
 This currently verifies Windows account credentials. Windows Hello and smart-card flows have not been validated. The OS credential prompt remains open until the user responds or cancels; Windows does not use the Linux Polkit timeout path.
 
-Neither adapter trusts a boolean or UI result supplied by the requesting process. A failed, cancelled, mismatched, unavailable or unsupported authentication path denies.
+Neither adapter trusts a boolean or UI result supplied by the requesting process. Windows explicitly requests the secure desktop; Linux delegates to the system Polkit agent and does not claim secure-desktop isolation. A failed, cancelled, mismatched, unavailable or unsupported authentication path denies.
 
 ## Broker installation and lifecycle
 
