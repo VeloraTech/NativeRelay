@@ -1,6 +1,7 @@
 """Tests for OS-authenticated consent adapter selection and invocation."""
 import sys
 import os
+import tempfile
 import unittest
 from unittest.mock import patch, Mock
 
@@ -50,6 +51,18 @@ class PlatformConsentTests(unittest.TestCase):
         self.assertFalse(presenter.present(IDENTITY, REQUEST))
         run.side_effect = __import__("subprocess").TimeoutExpired("pkcheck", 120)
         self.assertFalse(presenter.present(IDENTITY, REQUEST))
+
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Polkit is Linux-only")
+    def test_polkit_preflight_requires_installed_policy(self):
+        from nativerelay.privacy.platform_consent import PlatformConsentUnavailable
+        with tempfile.TemporaryDirectory() as root:
+            presenter = PolkitConsentPresenter(
+                pkcheck_path="/usr/bin/pkcheck",
+                policy_path=os.path.join(root, "missing.policy"),
+            )
+            with self.assertRaises(PlatformConsentUnavailable):
+                presenter.preflight()
 
     def test_windows_uses_secure_desktop_flag(self):
         self.assertEqual(WindowsSecureCredentialPresenter.CREDUIWIN_SECURE_PROMPT, 0x10000)
