@@ -13,7 +13,7 @@ from nativerelay.privacy.native_network_identity import (
 
 class NativeNetworkIdentityTests(unittest.TestCase):
     def test_native_collector_returns_only_requested_fields(self):
-        records = __collect_network_identity(kinds={"ip"}, interfaces=())
+        records = _collect_network_identity(kinds={"ip"}, interfaces=())
         self.assertIsInstance(records, list)
         for record in records:
             self.assertEqual(set(record), {"interface", "ip"})
