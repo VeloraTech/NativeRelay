@@ -3,14 +3,19 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\\..")).Path
 $Python = (Get-Command python.exe -ErrorAction Stop).Source
 $CurrentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+$InstallRoot = Join-Path $env:LOCALAPPDATA "Programs\\NativeRelay"
+$VenvRoot = Join-Path $InstallRoot "venv"
+$VenvPython = Join-Path $VenvRoot "Scripts\\python.exe"
+$Broker = Join-Path $VenvRoot "Scripts\\nativerelay-broker.exe"
 $TaskName = "NativeRelay Privacy Broker"
 
-& $Python -m pip install --user --upgrade $RepoRoot
+New-Item -ItemType Directory -Force -Path $InstallRoot | Out-Null
+if (-not (Test-Path -LiteralPath $VenvPython)) {
+    & $Python -m venv $VenvRoot
+    if ($LASTEXITCODE -ne 0) { throw "Could not create NativeRelay's isolated Python environment." }
+}
+& $VenvPython -m pip install --upgrade $RepoRoot
 if ($LASTEXITCODE -ne 0) { throw "NativeRelay installation failed." }
-
-$ScriptsDir = & $Python -c "import sysconfig; print(sysconfig.get_path('scripts', scheme='nt_user'))"
-if ($LASTEXITCODE -ne 0 -or -not $ScriptsDir) { throw "Could not resolve the current user's Python scripts directory." }
-$Broker = Join-Path $ScriptsDir "nativerelay-broker.exe"
 if (-not (Test-Path -LiteralPath $Broker)) {
     throw "Broker executable not found at $Broker."
 }
