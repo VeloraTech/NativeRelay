@@ -29,8 +29,9 @@ class BrokerHostTests(unittest.TestCase):
         with patch.object(broker_host, "create_platform_secret_store", return_value=MemoryVault()):
             with patch.object(broker_host, "create_platform_consent_presenter", return_value=presenter):
                 with patch.object(broker_host.platform, "system", return_value="Linux"):
-                    with patch.object(broker_host, "LinuxUnixBrokerServer") as server:
-                        broker_host._build_server()
+                    with patch.object(broker_host, "_preflight_linux_peer_pidfd"):
+                        with patch.object(broker_host, "LinuxUnixBrokerServer") as server:
+                            broker_host._build_server()
         self.assertTrue(presenter.preflight_called)
         kwargs = server.call_args.kwargs
         self.assertIs(kwargs["presenter"], presenter)
