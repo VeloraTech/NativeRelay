@@ -10,7 +10,7 @@ from .broker_protocol import (
 from .consent import TrustedLocalConsentBroker
 from .grants import GrantManager, NetworkIdentityRequest
 from .network_identity import NETWORK_IDENTITY_READ_PERMISSION
-from .native_network_identity import collect_network_identity
+from .native_network_identity import _collect_network_identity
 
 
 def process_request(
@@ -19,7 +19,7 @@ def process_request(
     identity_provider,
     presenter,
     state_store,
-    collector=collect_network_identity,
+    collector=_collect_network_identity,
 ) -> bytes:
     """Process one request. The collector is unreachable until grant checks pass."""
     request = decode_request(payload)
