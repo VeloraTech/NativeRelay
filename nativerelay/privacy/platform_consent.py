@@ -119,8 +119,16 @@ class WindowsSecureCredentialPresenter:
             raise OSError("Windows secure credential consent is available only on Windows")
 
     def preflight(self) -> None:
-        # Resolve required OS APIs before the broker starts accepting requests.
+        # Refuse service/session-0 execution: this broker must own an interactive desktop.
         ctypes.WinDLL("credui.dll", use_last_error=True)
+        kernel = ctypes.WinDLL("kernel32.dll", use_last_error=True)
+        kernel.GetCurrentProcessId.argtypes = []
+        kernel.GetCurrentProcessId.restype = wintypes.DWORD
+        kernel.ProcessIdToSessionId.argtypes = [wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+        kernel.ProcessIdToSessionId.restype = wintypes.BOOL
+        session = wintypes.DWORD()
+        if not kernel.ProcessIdToSessionId(kernel.GetCurrentProcessId(), ctypes.byref(session)) or session.value == 0:
+            raise PlatformConsentUnavailable("NativeRelay broker must run in an interactive Windows session")
         ctypes.WinDLL("advapi32.dll", use_last_error=True)
 
     def present(self, identity: ConsumerIdentity, request: NetworkIdentityRequest) -> bool:
