@@ -37,6 +37,16 @@ class NetworkIdentityTokenReadRequest:
     interfaces: frozenset[str]
 
 
+@dataclass(frozen=True)
+class NetworkIdentityRevokeRequest:
+    grant_id: str
+
+
+@dataclass(frozen=True)
+class NetworkIdentityTokenRotationRequest:
+    pass
+
+
 def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
@@ -84,6 +94,19 @@ def decode_request(payload: bytes):
             )
         except (TypeError, ValueError) as exc:
             raise BrokerProtocolError("invalid grant scope") from exc
+
+    if data.get("operation") == "revoke_grant":
+        if set(data) != {"version", "operation", "grant_id"}:
+            raise BrokerProtocolError("grant revocation fields do not match protocol")
+        grant_id = data["grant_id"]
+        if not isinstance(grant_id, str) or not _GRANT_ID.fullmatch(grant_id):
+            raise BrokerProtocolError("invalid grant identifier")
+        return NetworkIdentityRevokeRequest(grant_id)
+
+    if data.get("operation") == "rotate_identity_tokens":
+        if set(data) != {"version", "operation"}:
+            raise BrokerProtocolError("token rotation fields do not match protocol")
+        return NetworkIdentityTokenRotationRequest()
 
     if data.get("operation") in {"read_identity", "read_identity_tokens"}:
         if set(data) != _READ_FIELDS:

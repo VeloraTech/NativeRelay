@@ -31,6 +31,8 @@ class PublicApiTests(unittest.TestCase):
             "read_network_identity_tokens",
             "request_raw_network_identity_grant",
             "read_raw_network_identity",
+            "revoke_network_identity_grant",
+            "rotate_network_identity_tokens",
             "request_network_identity_grant",
             "read_network_identity",
         }

@@ -117,6 +117,21 @@ class BrokerCollectionBoundaryTests(unittest.TestCase):
         second = self.read(self.issue(permission=NETWORK_IDENTITY_TOKEN_READ_PERMISSION), operation="read_identity_tokens")
         self.assertEqual(first["identity_tokens"], second["identity_tokens"])
 
+    def test_token_key_rotation_changes_subsequent_tokens(self):
+        first = self.read(self.issue(permission=NETWORK_IDENTITY_TOKEN_READ_PERMISSION), operation="read_identity_tokens")["identity_tokens"]
+        namespace = "consumer|sha256:" + "a" * 64 + "|user|uid:1000|executable-sha256|" + "a" * 64
+        from nativerelay.privacy.network_identity import NetworkIdentityVault
+        NetworkIdentityVault(self.secrets).rotate(namespace)
+        second = self.read(self.issue(permission=NETWORK_IDENTITY_TOKEN_READ_PERMISSION), operation="read_identity_tokens")["identity_tokens"]
+        self.assertNotEqual(first, second)
+
+    def test_grant_revocation_is_bound_to_current_consumer(self):
+        grant_id = self.issue(one_time=False)
+        payload = json.dumps({"version": 1, "operation": "revoke_grant", "grant_id": grant_id}).encode()
+        result = json.loads(process_request(payload, identity_provider=self.provider, presenter=self.presenter, state_store=self.store, secret_store=self.secrets, collector=self.collector))
+        self.assertTrue(result["granted"])
+        self.assertFalse(self.read(grant_id)["granted"])
+
     def test_token_grant_cannot_authorize_raw_read(self):
         grant_id = self.issue(permission=NETWORK_IDENTITY_TOKEN_READ_PERMISSION)
         self.assertFalse(self.read(grant_id, operation="read_identity")["granted"])

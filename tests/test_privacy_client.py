@@ -23,6 +23,20 @@ class BrokerClientTests(unittest.TestCase):
         self.assertTrue(request["one_time"])
 
     @patch("nativerelay.privacy.client._exchange")
+    def test_token_rotation_uses_broker_operation(self, exchange):
+        exchange.return_value = {"version": 1, "granted": True, "reason": "token_key_rotated"}
+        client.rotate_network_identity_tokens()
+        self.assertEqual(json.loads(exchange.call_args.args[0])["operation"], "rotate_identity_tokens")
+
+    @patch("nativerelay.privacy.client._exchange")
+    def test_grant_revocation_uses_broker_operation(self, exchange):
+        exchange.return_value = {"version": 1, "granted": True, "reason": "grant_revoked"}
+        client.revoke_network_identity_grant("f" * 32)
+        request = json.loads(exchange.call_args.args[0])
+        self.assertEqual(request["operation"], "revoke_grant")
+        self.assertEqual(request["grant_id"], "f" * 32)
+
+    @patch("nativerelay.privacy.client._exchange")
     def test_token_client_uses_token_operation_and_response_field(self, exchange):
         exchange.return_value = {"version": 1, "granted": True, "identity_tokens": [{"interface": "wlan0", "ip": ["nrid:v1:abc"]}]}
         self.assertEqual(client.read_network_identity_tokens("e" * 32, kinds=("ip",))[0]["ip"], ["nrid:v1:abc"])

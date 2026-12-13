@@ -159,6 +159,22 @@ def _read(grant_id: str, operation: str, response_field: str, *, kinds=("ip", "m
         raise BrokerClientError(f"network identity read denied: {response.get('reason', 'unknown')}")
     return response[response_field]
 
+def rotate_network_identity_tokens() -> None:
+    """Rotate the authenticated consumer's protected HMAC key and invalidate old tokens."""
+    payload = json.dumps({"version": 1, "operation": "rotate_identity_tokens"}, separators=(",", ":")).encode("utf-8")
+    response = _exchange(payload)
+    if response.get("granted") is not True:
+        raise BrokerClientError(f"network identity token rotation denied: {response.get('reason', 'unknown')}")
+
+
+def revoke_network_identity_grant(grant_id: str) -> None:
+    """Revoke a grant belonging to the current OS-authenticated consumer."""
+    payload = json.dumps({"version": 1, "operation": "revoke_grant", "grant_id": grant_id}, separators=(",", ":")).encode("utf-8")
+    response = _exchange(payload)
+    if response.get("granted") is not True:
+        raise BrokerClientError(f"network identity grant revocation denied: {response.get('reason', 'unknown')}")
+
+
 def read_network_identity_tokens(grant_id: str, *, kinds=("ip", "mac"), interfaces=()) -> list[dict[str, object]]:
     """Read pseudonymous tokens; raw identifiers are not returned."""
     return _read(grant_id, "read_identity_tokens", "identity_tokens", kinds=kinds, interfaces=interfaces)

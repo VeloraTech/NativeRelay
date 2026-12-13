@@ -1,6 +1,6 @@
 """Shared authorization-to-collection pipeline for both native IPC transports."""
 from __future__ import annotations
-from .broker_protocol import (NetworkIdentityReadRequest, NetworkIdentityTokenReadRequest, decode_request, encode_identity_response, encode_identity_token_response, encode_response)
+from .broker_protocol import (NetworkIdentityReadRequest, NetworkIdentityTokenReadRequest, NetworkIdentityRevokeRequest, NetworkIdentityTokenRotationRequest, decode_request, encode_identity_response, encode_identity_token_response, encode_response)
 from .consent import TrustedLocalConsentBroker
 from .grants import GrantManager, NetworkIdentityRequest
 from .network_identity import (NETWORK_IDENTITY_READ_PERMISSION, NETWORK_IDENTITY_TOKEN_READ_PERMISSION, NetworkIdentityVault)
@@ -17,6 +17,18 @@ def process_request(payload: bytes, *, identity_provider, presenter, state_store
         return encode_response(granted=False, reason="protected_state_unavailable")
     broker = TrustedLocalConsentBroker(identity_provider=identity_provider, presenter=presenter)
     manager = GrantManager(broker=broker if isinstance(request, NetworkIdentityRequest) else None, identity_provider=identity_provider, state_store=state_store)
+    if isinstance(request, NetworkIdentityRevokeRequest):
+        revoked = manager.revoke(request.grant_id)
+        return encode_response(granted=revoked, reason="grant_revoked" if revoked else "grant_revocation_denied")
+    if isinstance(request, NetworkIdentityTokenRotationRequest):
+        if secret_store is None:
+            return encode_response(granted=False, reason="protected_secret_store_unavailable")
+        try:
+            namespace = _consumer_namespace(identity_provider.identify())
+            NetworkIdentityVault(secret_store).rotate(namespace)
+            return encode_response(granted=True, reason="token_key_rotated")
+        except Exception:
+            return encode_response(granted=False, reason="token_key_rotation_failed")
     if isinstance(request, NetworkIdentityRequest):
         grant_id = manager.request_grant(request)
         return encode_response(granted=True, grant_id=grant_id, reason="approved") if grant_id is not None else encode_response(granted=False, reason="consent_or_storage_denied")
