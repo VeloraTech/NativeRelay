@@ -35,6 +35,8 @@ class PlatformConsentTests(unittest.TestCase):
         self.assertIn(POLKIT_ACTION_ID, args[0])
         self.assertIn("--allow-user-interaction", args[0])
         self.assertIn("4321", args[0])
+        self.assertIn("application=/usr/bin/consumer", args[0])
+        self.assertIn("interfaces=wlan0", args[0])
         self.assertEqual(kwargs["stdin"], -3)  # DEVNULL
         self.assertEqual(kwargs["timeout"], 120)
 
