@@ -37,10 +37,6 @@ The hardware API is available from both `nativerelay.hardware` and the package
 root. It does not transmit collected information. A metric that the native
 adapter cannot obtain is represented as unavailable rather than fabricated.
 
-The hardware API is available from both `nativerelay.hardware` and the package
-root. It does not transmit collected information. A metric that the native
-adapter cannot obtain is represented as unavailable rather than fabricated.
-
 ### Native-first hardware sources
 
 Platform adapters prefer interfaces supplied by the operating system itself.
@@ -73,6 +69,18 @@ permissions. If the OS does not expose a value through a supported interface,
 NativeRelay reports it as unavailable. It also does not imply a kernel driver
 or administrator privileges unless a specific facility requires them.
 
+
+
+### Public API boundaries
+
+The package keeps distinct responsibilities at explicit import boundaries:
+
+- `nativerelay` exposes the normalized event model, bounded event stream, capability reporting, and convenience exports for the three hardware operations.
+- `nativerelay.hardware` is the complete hardware API, including its typed profile/resource models and provider contract.
+- `nativerelay.privacy` is a separate, explicitly opt-in API for consent-mediated network identity access and pseudonym primitives. It is not part of ordinary hardware profiles or event collection.
+- Platform collectors and privacy broker servers, grant managers, consent presenters, and OS adapters are implementation details imported from their specific internal modules, not re-exported as package-level consumer APIs.
+
+This separation keeps sensitive identity access out of ordinary telemetry while allowing consumers to opt into the dedicated privacy workflow.
 
 ## Disk throughput collection
 

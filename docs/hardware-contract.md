@@ -13,7 +13,7 @@ Collection is local-only. NativeRelay does not transmit hardware information ext
 
 ## Public API
 
-All public hardware operations are available from `nativerelay.hardware`:
+All public hardware operations are available from `nativerelay.hardware`. The three operation functions are also re-exported from `nativerelay` for convenience; typed hardware models and provider details remain under `nativerelay.hardware`.
 
 ```python
 from nativerelay.hardware import (

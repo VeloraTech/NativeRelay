@@ -1,15 +1,15 @@
-"""Privacy primitives for NativeRelay.
+"""Public, opt-in network identity privacy API.
 
-Network identity access is intentionally separate from ordinary hardware
-collection. See :mod:`nativerelay.privacy.network_identity`.
+Ordinary hardware profiles and event collection never expose raw network
+identifiers. Consumers explicitly request access through the local broker or
+use the pseudonym primitives. Broker servers, grant managers, consent
+presenters and OS adapters remain internal implementation modules.
 """
 
-from .secret_store import (
-    SecretStoreUnavailable,
-    WindowsDPAPISecretStore,
-    MacOSKeychainSecretStore,
-    LinuxSecretServiceStore,
-    create_platform_secret_store,
+from .client import (
+    BrokerClientError,
+    read_network_identity,
+    request_network_identity_grant,
 )
 from .network_identity import (
     NETWORK_IDENTITY_READ_PERMISSION,
@@ -17,55 +17,13 @@ from .network_identity import (
     NetworkIdentityVault,
     SecretStore,
 )
-from .linux_peer_identity import LinuxPeerIdentityProvider, PeerIdentityError
-from .linux_ipc import LinuxUnixBrokerServer, BrokerProtocolError
-from .windows_ipc import WindowsNamedPipeBrokerServer, WindowsBrokerError
-from .windows_peer_identity import WindowsNamedPipeIdentityProvider, WindowsPeerIdentityError
-from .consent import ConsentPresenter, TrustedLocalConsentBroker
-from .platform_consent import (
-    PolkitConsentPresenter, WindowsSecureCredentialPresenter,
-    PlatformConsentUnavailable, create_platform_consent_presenter,
-)
-from .client import BrokerClientError, request_network_identity_grant, read_network_identity
-from .protected_state import ProtectedGrantStateStore
-from .grants import (
-    AuditRecord,
-    ConsumerIdentity,
-    ConsentDecision,
-    GrantManager,
-    GrantStateStore,
-    NetworkIdentityRequest,
-    TrustedConsentBroker,
-    ConsumerIdentityProvider,
-)
 
 __all__ = [
     "NETWORK_IDENTITY_READ_PERMISSION",
     "NetworkIdentityToken",
     "NetworkIdentityVault",
     "SecretStore",
-    "SecretStoreUnavailable",
-    "WindowsDPAPISecretStore",
-    "MacOSKeychainSecretStore",
-    "LinuxSecretServiceStore",
-    "create_platform_secret_store",
-    "AuditRecord",
-    "ConsumerIdentity",
-    "ConsentDecision",
-    "GrantManager",
-    "GrantStateStore",
-    "NetworkIdentityRequest",
-    "TrustedConsentBroker",
-    "ConsumerIdentityProvider",
-    "ConsentPresenter",
-    "TrustedLocalConsentBroker",
-    "ProtectedGrantStateStore",
-    "LinuxPeerIdentityProvider",
-    "PeerIdentityError",
-    "LinuxUnixBrokerServer",
-    "BrokerProtocolError",
-    "WindowsNamedPipeIdentityProvider",
-    "WindowsPeerIdentityError",
-    "WindowsNamedPipeBrokerServer",
-    "WindowsBrokerError",
+    "BrokerClientError",
+    "request_network_identity_grant",
+    "read_network_identity",
 ]
