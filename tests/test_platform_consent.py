@@ -103,7 +103,7 @@ class PlatformConsentTests(unittest.TestCase):
         from nativerelay.privacy.platform_consent import _resolve_windows_logon_account
 
         self.assertEqual(
-            _resolve_windows_logon_account("WORKSTATION\\\\alice", ""),
+            _resolve_windows_logon_account("WORKSTATION\\alice", ""),
             ("alice", "WORKSTATION"),
         )
 
