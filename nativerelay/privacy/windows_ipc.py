@@ -33,6 +33,7 @@ _ERROR_PIPE_CONNECTED = 535
 _ERROR_BROKEN_PIPE = 109
 _ERROR_NO_DATA = 232
 _ERROR_PIPE_NOT_CONNECTED = 233
+_ERROR_INVALID_HANDLE = 6
 _TOKEN_USER = 1
 _SECURITY_DESCRIPTOR_REVISION = 1
 _SOCKET_TIMEOUT_SECONDS = 3.0
@@ -195,7 +196,7 @@ def _wait_for_client_disconnect(kernel32, handle: int) -> None:
             wintypes.HANDLE(handle), None, 0, None, ctypes.byref(available), None
         ):
             error = ctypes.get_last_error()
-            if error in (_ERROR_BROKEN_PIPE, _ERROR_NO_DATA, _ERROR_PIPE_NOT_CONNECTED):
+            if error in (_ERROR_BROKEN_PIPE, _ERROR_NO_DATA, _ERROR_PIPE_NOT_CONNECTED, _ERROR_INVALID_HANDLE):
                 return
             raise OSError(error, "PeekNamedPipe failed while awaiting client disconnect")
         time.sleep(0.01)
