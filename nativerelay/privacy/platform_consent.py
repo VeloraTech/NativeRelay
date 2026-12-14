@@ -112,27 +112,33 @@ def _configure_credential_buffer_free(ole32):
 
 def _get_current_windows_username() -> str:
     """Return the current account as DOMAIN\\user when Windows can resolve it."""
-    secur32 = ctypes.WinDLL("secur32.dll", use_last_error=True)
-    get_username = secur32.GetUserNameExW
-    get_username.argtypes = [
-        ctypes.c_int, wintypes.LPWSTR, ctypes.POINTER(wintypes.ULONG),
-    ]
-    get_username.restype = wintypes.BOOL
-    # NameSamCompatible produces a form accepted by Windows credential APIs.
-    buffer = ctypes.create_unicode_buffer(512)
-    size = wintypes.ULONG(len(buffer))
-    if get_username(2, buffer, ctypes.byref(size)) and buffer.value:
-        return buffer.value
+    try:
+        secur32 = ctypes.WinDLL("secur32.dll", use_last_error=True)
+        get_username = secur32.GetUserNameExW
+        get_username.argtypes = [
+            ctypes.c_int, wintypes.LPWSTR, ctypes.POINTER(wintypes.ULONG),
+        ]
+        get_username.restype = wintypes.BOOL
+        # NameSamCompatible produces a form accepted by Windows credential APIs.
+        buffer = ctypes.create_unicode_buffer(512)
+        size = wintypes.ULONG(len(buffer))
+        if get_username(2, buffer, ctypes.byref(size)) and buffer.value:
+            return buffer.value
+    except (AttributeError, OSError):
+        pass
 
     # A local fallback is useful on unusual/domain-disconnected configurations.
-    advapi = ctypes.WinDLL("advapi32.dll", use_last_error=True)
-    get_user = advapi.GetUserNameW
-    get_user.argtypes = [wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
-    get_user.restype = wintypes.BOOL
-    fallback = ctypes.create_unicode_buffer(256)
-    fallback_size = wintypes.DWORD(len(fallback))
-    if get_user(fallback, ctypes.byref(fallback_size)) and fallback.value:
-        return fallback.value
+    try:
+        advapi = ctypes.WinDLL("advapi32.dll", use_last_error=True)
+        get_user = advapi.GetUserNameW
+        get_user.argtypes = [wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+        get_user.restype = wintypes.BOOL
+        fallback = ctypes.create_unicode_buffer(256)
+        fallback_size = wintypes.DWORD(len(fallback))
+        if get_user(fallback, ctypes.byref(fallback_size)) and fallback.value:
+            return fallback.value
+    except (AttributeError, OSError):
+        pass
     return ""
 
 
@@ -140,23 +146,26 @@ def _pack_username_for_credential_prompt(credui, username: str):
     """Create a temporary CredUI input blob that prefills only the account name."""
     if not username:
         return None
-    pack = credui.CredPackAuthenticationBufferW
-    pack.argtypes = [
-        wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR,
-        wintypes.LPVOID, ctypes.POINTER(wintypes.DWORD),
-    ]
-    pack.restype = wintypes.BOOL
-    size = wintypes.DWORD(0)
-    ctypes.set_last_error(0)
-    if pack(0, username, "", None, ctypes.byref(size)) or not size.value:
+    try:
+        pack = credui.CredPackAuthenticationBufferW
+        pack.argtypes = [
+            wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR,
+            wintypes.LPVOID, ctypes.POINTER(wintypes.DWORD),
+        ]
+        pack.restype = wintypes.BOOL
+        size = wintypes.DWORD(0)
+        ctypes.set_last_error(0)
+        if pack(0, username, "", None, ctypes.byref(size)) or not size.value:
+            return None
+        if ctypes.get_last_error() not in (122, 234):  # insufficient buffer / more data
+            return None
+        packed = ctypes.create_string_buffer(size.value)
+        if not pack(0, username, "", packed, ctypes.byref(size)):
+            ctypes.memset(ctypes.addressof(packed), 0, ctypes.sizeof(packed))
+            return None
+        return packed
+    except (AttributeError, OSError):
         return None
-    if ctypes.get_last_error() not in (122, 234):  # insufficient buffer / more data
-        return None
-    packed = ctypes.create_string_buffer(size.value)
-    if not pack(0, username, "", packed, ctypes.byref(size)):
-        ctypes.memset(ctypes.addressof(packed), 0, ctypes.sizeof(packed))
-        return None
-    return packed
 
 
 class WindowsSecureCredentialPresenter:
@@ -304,7 +313,10 @@ class WindowsSecureCredentialPresenter:
                 password_buffer, ctypes.byref(password_len),
             )
             if not ok:
-                raise PlatformConsentUnavailable("Windows credential response could not be unpacked")
+                raise PlatformConsentUnavailable(
+                    "Windows could not read the selected credential type. Use the Password option; "
+                    "Windows Hello PIN and biometric sign-in are not supported yet."
+                )
             if not advapi.LogonUserW(
                 username.value, domain.value or None, ctypes.cast(password_buffer, wintypes.LPCWSTR),
                 self.LOGON32_LOGON_INTERACTIVE, self.LOGON32_PROVIDER_DEFAULT,
