@@ -31,7 +31,7 @@ def process_request(payload: bytes, *, identity_provider, presenter, state_store
             return encode_response(granted=False, reason="token_key_rotation_failed")
     if isinstance(request, NetworkIdentityRequest):
         grant_id = manager.request_grant(request)
-        return encode_response(granted=True, grant_id=grant_id, reason="approved") if grant_id is not None else encode_response(granted=False, reason="consent_or_storage_denied")
+        return encode_response(granted=True, grant_id=grant_id, reason="approved") if grant_id is not None else encode_response(granted=False, reason=manager.last_denial_reason or "consent_or_storage_denied")
     if isinstance(request, NetworkIdentityTokenReadRequest):
         permission = NETWORK_IDENTITY_TOKEN_READ_PERMISSION
     elif isinstance(request, NetworkIdentityReadRequest):
