@@ -102,6 +102,14 @@ class _CREDUI_INFO(ctypes.Structure):
     ]
 
 
+def _configure_credential_buffer_free(advapi):
+    """Bind the Windows API that releases CredUI authentication buffers."""
+    free = advapi.CredFree
+    free.argtypes = [wintypes.LPVOID]
+    free.restype = None
+    return free
+
+
 class WindowsSecureCredentialPresenter:
     """Re-authenticate the current Windows account using the OS secure prompt.
 
@@ -156,9 +164,7 @@ class WindowsSecureCredentialPresenter:
             wintypes.LPWSTR, ctypes.POINTER(wintypes.ULONG),
         ]
         unpack.restype = wintypes.BOOL
-        free = credui.CredUIFreeCredentialsBuffer
-        free.argtypes = [wintypes.LPVOID]
-        free.restype = wintypes.DWORD
+        free = _configure_credential_buffer_free(advapi)
         advapi.LogonUserW.argtypes = [
             wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR,
             wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE),
