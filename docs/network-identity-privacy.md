@@ -73,6 +73,10 @@ The preferred client helpers are `request_network_identity_token_grant()` and `r
 
 Automated tests cover protocol validation, denial before collector invocation, process identity binding, interface/kind scope, one-time consumption across IP+MAC, collector output validation, platform consent adapter invocation, and packaging composition. GitHub Actions Windows and Linux workflows must pass on the current branch head.
 
+#### Maintainer validation — physical Windows 10
+
+The maintainer has now completed `scripts/network_identity_smoke.py` successfully on a physical Windows 10 machine using a local Windows account. The secure Windows credential prompt appeared, the account credentials were accepted by Windows, and the NativeRelay consent/broker flow completed sufficiently for the smoke test to succeed. This confirms the local-account credential-verification path on that machine; it is not evidence of Windows Hello/PIN support, Windows 11 client support, smart-card compatibility, or validation across all Windows account policies and configurations. No password or credential material is recorded in this documentation.
+
 Run the real interactive smoke test separately on each supported OS:
 
 ```sh
