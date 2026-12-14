@@ -177,8 +177,8 @@ def _resolve_windows_logon_account(username: str, domain: str) -> tuple[str, str
     """
     username = username or ""
     domain = domain or ""
-    if not domain and "\\\\" in username:
-        domain, username = username.split("\\\\", 1)
+    if not domain and "\\" in username:
+        domain, username = username.split("\\", 1)
     if not domain:
         domain = "."
     return username, domain
