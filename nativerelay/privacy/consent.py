@@ -39,17 +39,17 @@ class TrustedLocalConsentBroker:
         self, identity: ConsumerIdentity, request: NetworkIdentityRequest
     ) -> ConsentDecision:
         if self._presenter is None:
-            return ConsentDecision(False, identity, request)
+            return ConsentDecision(False, identity, request, "consent_presenter_unavailable")
         try:
             observed_identity = self._identity_provider.identify()
             if observed_identity != identity:
-                return ConsentDecision(False, observed_identity, request)
+                return ConsentDecision(False, observed_identity, request, "consumer_identity_changed_before_consent")
             approved = self._presenter.present(observed_identity, request)
             # Re-resolve after the human delay. This detects exit/PID reuse while
             # the dialog was open and binds approval to the still-live peer.
             current_identity = self._identity_provider.identify()
             if current_identity != observed_identity or approved is not True:
-                return ConsentDecision(False, current_identity, request)
+                return ConsentDecision(False, current_identity, request, "consent_not_approved_or_consumer_exited")
             return ConsentDecision(True, current_identity, request)
-        except Exception:
-            return ConsentDecision(False, identity, request)
+        except Exception as exc:
+            return ConsentDecision(False, identity, request, f"consent_presenter_error:{type(exc).__name__}")
