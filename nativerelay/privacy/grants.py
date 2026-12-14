@@ -90,6 +90,7 @@ class ConsentDecision:
     approved: bool
     identity: ConsumerIdentity
     request: NetworkIdentityRequest
+    reason: str | None = None
 
 
 class TrustedConsentBroker(Protocol):
@@ -158,32 +159,49 @@ class GrantManager:
         self._state_store = state_store
         self._grants: dict[str, _Grant] = {}
         self._audit: list[AuditRecord] = []
+        self._last_denial_reason: str | None = None
         self._lock = threading.RLock()
         if self._state_store is not None:
             payload = self._state_store.load()
             if payload is not None:
                 self._restore_state(payload)
 
+    @property
+    def last_denial_reason(self) -> str | None:
+        """Safe machine-readable reason for the most recent denied grant request."""
+        return self._last_denial_reason
+
     def request_grant(self, request: NetworkIdentityRequest) -> str | None:
         """Ask the trusted broker; returns None when consent cannot be established."""
         if not isinstance(request, NetworkIdentityRequest):
             raise TypeError("request must be a NetworkIdentityRequest")
+        self._last_denial_reason = None
         if self._broker is None or self._identity_provider is None:
+            self._last_denial_reason = "trusted_consent_unavailable"
             self._record("denied", None, "unknown", request.permission,
                          "trusted_consent_unavailable")
             return None
         try:
             identity = self._identity_provider.identify()
-            decision = self._broker.request_consent(identity, request)
-        except Exception:
+        except Exception as exc:
+            self._last_denial_reason = f"consumer_identity_unavailable:{type(exc).__name__}"
             self._record("denied", None, "unknown", request.permission,
-                         "identity_or_consent_error")
+                         self._last_denial_reason)
+            return None
+        try:
+            decision = self._broker.request_consent(identity, request)
+        except Exception as exc:
+            self._last_denial_reason = f"consent_broker_error:{type(exc).__name__}"
+            self._record("denied", None, identity.consumer_id, request.permission,
+                         self._last_denial_reason)
             return None
         if (not isinstance(decision, ConsentDecision)
                 or not isinstance(decision.approved, bool) or not decision.approved
                 or decision.identity != identity or decision.request != request):
+            self._last_denial_reason = (decision.reason if isinstance(decision, ConsentDecision) and decision.reason
+                                        else "consent_not_approved_or_binding_mismatch")
             self._record("denied", None, identity.consumer_id, request.permission,
-                         "consent_not_approved_or_binding_mismatch")
+                         self._last_denial_reason)
             return None
         now = self._clock()
         grant_id = uuid.uuid4().hex
@@ -200,8 +218,9 @@ class GrantManager:
                 self._persist_locked()
             except Exception:
                 self._grants.pop(grant_id, None)
+                self._last_denial_reason = "protected_state_persistence_failed"
                 self._append_audit("denied", None, identity.consumer_id,
-                                   request.permission, "protected_state_unavailable")
+                                   request.permission, self._last_denial_reason)
                 return None
         return grant_id
 
