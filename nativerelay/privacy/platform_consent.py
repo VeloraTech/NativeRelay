@@ -102,9 +102,9 @@ class _CREDUI_INFO(ctypes.Structure):
     ]
 
 
-def _configure_credential_buffer_free(advapi):
-    """Bind the Windows API that releases CredUI authentication buffers."""
-    free = advapi.CredFree
+def _configure_credential_buffer_free(ole32):
+    """Bind the COM allocator used for CredUI output authentication buffers."""
+    free = ole32.CoTaskMemFree
     free.argtypes = [wintypes.LPVOID]
     free.restype = None
     return free
@@ -118,8 +118,8 @@ class WindowsSecureCredentialPresenter:
     then the returned authentication buffer is zeroed and freed.
     """
 
-    CREDUIWIN_GENERIC = 0x00000001
-    CREDUIWIN_SECURE_PROMPT = 0x00010000
+    # CREDUIWIN_GENERIC cannot be combined with CREDUIWIN_SECURE_PROMPT.
+    CREDUIWIN_SECURE_PROMPT = 0x00001000
     LOGON32_LOGON_INTERACTIVE = 2
     LOGON32_PROVIDER_DEFAULT = 0
     TOKEN_QUERY = 0x0008
@@ -147,6 +147,7 @@ class WindowsSecureCredentialPresenter:
             raise PlatformConsentUnavailable("caller identity is missing its authenticated Windows SID/session; credential prompt was not launched")
         credui = ctypes.WinDLL("credui.dll", use_last_error=True)
         advapi = ctypes.WinDLL("advapi32.dll", use_last_error=True)
+        ole32 = ctypes.WinDLL("ole32.dll", use_last_error=True)
         kernel = ctypes.WinDLL("kernel32.dll", use_last_error=True)
 
         prompt = credui.CredUIPromptForWindowsCredentialsW
@@ -164,7 +165,7 @@ class WindowsSecureCredentialPresenter:
             wintypes.LPWSTR, ctypes.POINTER(wintypes.ULONG),
         ]
         unpack.restype = wintypes.BOOL
-        free = _configure_credential_buffer_free(advapi)
+        free = _configure_credential_buffer_free(ole32)
         advapi.LogonUserW.argtypes = [
             wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR,
             wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE),
@@ -215,7 +216,7 @@ class WindowsSecureCredentialPresenter:
         status = prompt(
             ctypes.byref(info), 0, ctypes.byref(auth_package), None, 0,
             ctypes.byref(auth_buffer), ctypes.byref(auth_size), ctypes.byref(save),
-            self.CREDUIWIN_GENERIC | self.CREDUIWIN_SECURE_PROMPT,
+            self.CREDUIWIN_SECURE_PROMPT,
         )
         if status != 0:
             if status == 1223:  # ERROR_CANCELLED: the user explicitly dismissed the prompt.
@@ -277,7 +278,8 @@ class WindowsSecureCredentialPresenter:
             if sid_ptr.value:
                 kernel.LocalFree(ctypes.cast(sid_ptr, wintypes.HLOCAL))
             if auth_buffer:
-                # CredUI owns this allocation and releases it with its own API.
+                # CredUIPromptForWindowsCredentials allocates this buffer with
+                # the COM task allocator; clear it before releasing it.
                 ctypes.memset(auth_buffer, 0, auth_size.value)
                 free(auth_buffer)
 
