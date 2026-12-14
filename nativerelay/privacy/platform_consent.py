@@ -118,7 +118,7 @@ def _get_current_windows_username() -> str:
         get_username.argtypes = [
             ctypes.c_int, wintypes.LPWSTR, ctypes.POINTER(wintypes.ULONG),
         ]
-        get_username.restype = wintypes.BOOL
+        get_username.restype = ctypes.c_ubyte
         # NameSamCompatible produces a form accepted by Windows credential APIs.
         buffer = ctypes.create_unicode_buffer(512)
         size = wintypes.ULONG(len(buffer))
