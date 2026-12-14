@@ -108,16 +108,18 @@ class PlatformConsentTests(unittest.TestCase):
             return True
 
         fake_pack = Mock(side_effect=pack)
-        packed = _pack_username_for_credential_prompt(
-            SimpleNamespace(CredPackAuthenticationBufferW=fake_pack), "MACHINE\\alice"
-        )
-        self.assertIsNotNone(packed)
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(calls[0][1:3], ("MACHINE\\alice", ""))
-        self.assertEqual(calls[1][1:3], ("MACHINE\\alice", ""))
-        self.assertIsNone(_pack_username_for_credential_prompt(
-            SimpleNamespace(CredPackAuthenticationBufferW=fake_pack), ""
-        ))
+        with patch("nativerelay.privacy.platform_consent.ctypes.set_last_error", create=True), \
+             patch("nativerelay.privacy.platform_consent.ctypes.get_last_error", return_value=122, create=True):
+            packed = _pack_username_for_credential_prompt(
+                SimpleNamespace(CredPackAuthenticationBufferW=fake_pack), "MACHINE\\alice"
+            )
+            self.assertIsNotNone(packed)
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(calls[0][1:3], ("MACHINE\\alice", ""))
+            self.assertEqual(calls[1][1:3], ("MACHINE\\alice", ""))
+            self.assertIsNone(_pack_username_for_credential_prompt(
+                SimpleNamespace(CredPackAuthenticationBufferW=fake_pack), ""
+            ))
 
     @patch("nativerelay.privacy.platform_consent.sys.platform", "linux")
     def test_platform_factory_selects_polkit(self):
