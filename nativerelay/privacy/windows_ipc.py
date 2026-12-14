@@ -179,12 +179,14 @@ def _write_frame(kernel32, handle: int, payload: bytes) -> None:
         offset += written.value
 
 
-def _wait_for_response_consumed(kernel32, handle: int) -> None:
-    """Do not disconnect while the client still has response bytes to read.
+def _wait_for_client_disconnect(kernel32, handle: int) -> None:
+    """Keep the pipe connected until the client has read and closed its handle.
 
-    DisconnectNamedPipe discards unread data. Give a cooperative client a
-    bounded window to consume the response; a client that never reads cannot
-    hold the single-instance broker indefinitely.
+    PeekNamedPipe on the server end reports client-to-server bytes, not
+    unread server responses. Waiting for the peer to close avoids discarding
+    a response before the client consumes it. The wait is bounded so a client
+    that keeps the connection open cannot monopolize the single-instance
+    broker.
     """
     deadline = time.monotonic() + _SOCKET_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
@@ -195,9 +197,7 @@ def _wait_for_response_consumed(kernel32, handle: int) -> None:
             error = ctypes.get_last_error()
             if error in (_ERROR_BROKEN_PIPE, _ERROR_NO_DATA, _ERROR_PIPE_NOT_CONNECTED):
                 return
-            raise OSError(error, "PeekNamedPipe failed while awaiting response consumption")
-        if available.value == 0:
-            return
+            raise OSError(error, "PeekNamedPipe failed while awaiting client disconnect")
         time.sleep(0.01)
 
 
@@ -329,7 +329,7 @@ class WindowsNamedPipeBrokerServer:
                     with self._lock:
                         self._active_handle = None
                     if not self._stop.is_set():
-                        _wait_for_response_consumed(kernel32, handle)
+                        _wait_for_client_disconnect(kernel32, handle)
                         if not self._stop.is_set():
                             kernel32.DisconnectNamedPipe(wintypes.HANDLE(handle))
         finally:
