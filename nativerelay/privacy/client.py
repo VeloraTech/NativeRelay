@@ -5,7 +5,10 @@ import json
 import os
 import socket
 import struct
+import subprocess
 import sys
+import time
+from pathlib import Path
 
 from .broker_protocol import MAX_MESSAGE_BYTES, frame
 from .network_identity import NETWORK_IDENTITY_READ_PERMISSION, NETWORK_IDENTITY_TOKEN_READ_PERMISSION
@@ -67,8 +70,36 @@ def _exchange_windows(payload: bytes) -> bytes:
     kernel.CloseHandle.argtypes = [wintypes.HANDLE]
     kernel.CloseHandle.restype = wintypes.BOOL
 
-    if not kernel.WaitNamedPipeW(_PIPE, 5000):
-        raise BrokerClientError(f"NativeRelay pipe is unavailable (Windows error {ctypes.get_last_error()})")
+    # Start the broker in this interpreter's interactive session when needed.
+    if not kernel.WaitNamedPipeW(_PIPE, 250):
+        local_app_data = os.environ.get("LOCALAPPDATA")
+        if not local_app_data:
+            raise BrokerClientError("LOCALAPPDATA is unavailable; cannot start the per-user broker")
+        log_dir = Path(local_app_data) / "NativeRelay" / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_path = log_dir / "privacy-broker.log"
+        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        try:
+            with log_path.open("a", encoding="utf-8") as broker_log:
+                subprocess.Popen(
+                    [sys.executable, "-m", "nativerelay.privacy.broker_host"],
+                    stdin=subprocess.DEVNULL, stdout=broker_log, stderr=subprocess.STDOUT,
+                    close_fds=True, creationflags=creation_flags,
+                )
+        except OSError as exc:
+            raise BrokerClientError(f"could not auto-start NativeRelay broker: {type(exc).__name__}") from exc
+        ready = False
+        for _ in range(60):
+            if kernel.WaitNamedPipeW(_PIPE, 250):
+                ready = True
+                break
+            time.sleep(0.1)
+        if not ready:
+            raise BrokerClientError(
+                "NativeRelay broker did not become ready; inspect "
+                + str(log_path)
+                + f" (Windows error {ctypes.get_last_error()})"
+            )
     handle = kernel.CreateFileW(_PIPE, 0xC0000000, 0, None, 3, 0, None)
     invalid = wintypes.HANDLE(-1).value
     if handle == invalid:
