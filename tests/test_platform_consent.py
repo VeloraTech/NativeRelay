@@ -64,6 +64,16 @@ class PlatformConsentTests(unittest.TestCase):
             with self.assertRaises(PlatformConsentUnavailable):
                 presenter.preflight()
 
+
+    def test_windows_rejects_unbound_identity_before_prompt(self):
+        from dataclasses import replace
+        from nativerelay.privacy.platform_consent import PlatformConsentUnavailable
+        presenter = object.__new__(WindowsSecureCredentialPresenter)
+        invalid_identity = replace(IDENTITY, user_id="unknown-session")
+        with patch("nativerelay.privacy.platform_consent.sys.platform", "win32"):
+            with self.assertRaisesRegex(PlatformConsentUnavailable, "credential prompt was not launched"):
+                presenter.present(invalid_identity, REQUEST)
+
     def test_windows_uses_secure_desktop_flag(self):
         self.assertEqual(WindowsSecureCredentialPresenter.CREDUIWIN_SECURE_PROMPT, 0x10000)
         self.assertEqual(WindowsSecureCredentialPresenter.LOGON32_LOGON_INTERACTIVE, 2)
