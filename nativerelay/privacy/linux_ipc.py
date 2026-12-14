@@ -50,7 +50,7 @@ def write_frame(connection: socket.socket, payload: bytes) -> None:
     connection.sendall(struct.pack("!I", len(payload)) + payload)
 
 
-def handle_connection(connection: socket.socket, *, presenter=None, state_store=None) -> None:
+def handle_connection(connection: socket.socket, *, presenter=None, state_store=None, secret_store=None) -> None:
     """Handle exactly one request on a broker-owned accepted socket.
 
     Presenter and state-store dependencies are installed only by the broker host.
@@ -62,7 +62,7 @@ def handle_connection(connection: socket.socket, *, presenter=None, state_store=
         identity_provider = LinuxPeerIdentityProvider(connection)
         response = process_request(
             payload, identity_provider=identity_provider,
-            presenter=presenter, state_store=state_store,
+            presenter=presenter, state_store=state_store, secret_store=secret_store,
         )
         write_frame(connection, response)
     except (BrokerProtocolError, OSError, RuntimeError, ValueError, RecursionError):
@@ -77,12 +77,13 @@ def handle_connection(connection: socket.socket, *, presenter=None, state_store=
 class LinuxUnixBrokerServer:
     """Private per-user AF_UNIX listener; accepted sockets remain broker-owned."""
 
-    def __init__(self, *, runtime_dir: str | os.PathLike | None = None, presenter=None, state_store=None) -> None:
+    def __init__(self, *, runtime_dir: str | os.PathLike | None = None, presenter=None, state_store=None, secret_store=None) -> None:
         if not sys.platform.startswith("linux"):
             raise OSError("Linux Unix broker is only available on Linux")
         self._uid = os.getuid()
         self._presenter = presenter
         self._state_store = state_store
+        self._secret_store = secret_store
         if runtime_dir is None:
             runtime_value = os.environ.get("XDG_RUNTIME_DIR")
             if not runtime_value:
@@ -178,7 +179,7 @@ class LinuxUnixBrokerServer:
                     break
                 raise
             with connection:
-                handle_connection(connection, presenter=self._presenter, state_store=self._state_store)
+                handle_connection(connection, presenter=self._presenter, state_store=self._state_store, secret_store=self._secret_store)
 
     def close(self) -> None:
         self._stop.set()

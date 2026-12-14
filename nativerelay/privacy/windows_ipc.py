@@ -33,6 +33,7 @@ _ERROR_PIPE_CONNECTED = 535
 _ERROR_BROKEN_PIPE = 109
 _ERROR_NO_DATA = 232
 _ERROR_PIPE_NOT_CONNECTED = 233
+_ERROR_INVALID_HANDLE = 6
 _TOKEN_USER = 1
 _SECURITY_DESCRIPTOR_REVISION = 1
 _SOCKET_TIMEOUT_SECONDS = 3.0
@@ -179,13 +180,35 @@ def _write_frame(kernel32, handle: int, payload: bytes) -> None:
         offset += written.value
 
 
-def _handle_connection(kernel32, handle: int, *, presenter=None, state_store=None) -> None:
+def _wait_for_client_disconnect(kernel32, handle: int) -> None:
+    """Keep the pipe connected until the client has read and closed its handle.
+
+    PeekNamedPipe on the server end reports client-to-server bytes, not
+    unread server responses. Waiting for the peer to close avoids discarding
+    a response before the client consumes it. The wait is bounded so a client
+    that keeps the connection open cannot monopolize the single-instance
+    broker.
+    """
+    deadline = time.monotonic() + _SOCKET_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        available = wintypes.DWORD()
+        if not kernel32.PeekNamedPipe(
+            wintypes.HANDLE(handle), None, 0, None, ctypes.byref(available), None
+        ):
+            error = ctypes.get_last_error()
+            if error in (_ERROR_BROKEN_PIPE, _ERROR_NO_DATA, _ERROR_PIPE_NOT_CONNECTED, _ERROR_INVALID_HANDLE):
+                return
+            raise OSError(error, "PeekNamedPipe failed while awaiting client disconnect")
+        time.sleep(0.01)
+
+
+def _handle_connection(kernel32, handle: int, *, presenter=None, state_store=None, secret_store=None) -> None:
     try:
         payload = _read_frame(kernel32, handle)
         identity_provider = WindowsNamedPipeIdentityProvider(handle)
         response = process_request(
             payload, identity_provider=identity_provider,
-            presenter=presenter, state_store=state_store,
+            presenter=presenter, state_store=state_store, secret_store=secret_store,
         )
     except (BrokerProtocolError, OSError, RuntimeError, ValueError, TimeoutError, RecursionError):
         response = encode_response(
@@ -201,7 +224,7 @@ def _handle_connection(kernel32, handle: int, *, presenter=None, state_store=Non
 class WindowsNamedPipeBrokerServer:
     """Single-instance, per-user Windows named-pipe broker listener."""
 
-    def __init__(self, *, pipe_name: str = _DEFAULT_PIPE_NAME, presenter=None, state_store=None) -> None:
+    def __init__(self, *, pipe_name: str = _DEFAULT_PIPE_NAME, presenter=None, state_store=None, secret_store=None) -> None:
         if sys.platform != "win32":
             raise OSError("Windows named-pipe broker is only available on Windows")
         if (not isinstance(pipe_name, str) or not pipe_name.startswith(_PIPE_PREFIX)
@@ -211,6 +234,7 @@ class WindowsNamedPipeBrokerServer:
         self._pipe_name = pipe_name
         self._presenter = presenter
         self._state_store = state_store
+        self._secret_store = secret_store
         self._handle: int | None = None
         self._active_handle: int | None = None
         self._lock = threading.RLock()
@@ -219,6 +243,7 @@ class WindowsNamedPipeBrokerServer:
         self._advapi32 = None
         self._descriptor = None
         self._sid_string = None
+        self._serve_thread_id: int | None = None
 
     @property
     def pipe_name(self) -> str:
@@ -257,6 +282,12 @@ class WindowsNamedPipeBrokerServer:
             kernel32.WriteFile.restype = wintypes.BOOL
             kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
             kernel32.CloseHandle.restype = wintypes.BOOL
+            kernel32.GetCurrentThreadId.argtypes = []
+            kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+            kernel32.OpenThread.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            kernel32.OpenThread.restype = wintypes.HANDLE
+            kernel32.CancelSynchronousIo.argtypes = [wintypes.HANDLE]
+            kernel32.CancelSynchronousIo.restype = wintypes.BOOL
             attributes, descriptor, sid_string = _security_attributes(kernel32, advapi32)
             mode = _PIPE_TYPE_BYTE | _PIPE_READMODE_BYTE | _PIPE_WAIT | _PIPE_REJECT_REMOTE_CLIENTS
             handle = kernel32.CreateNamedPipeW(
@@ -282,29 +313,48 @@ class WindowsNamedPipeBrokerServer:
             raise RuntimeError("start() must be called before serve_forever()")
         kernel32 = self._kernel32
         handle = self._handle
-        while not self._stop.is_set():
-            connected = kernel32.ConnectNamedPipe(wintypes.HANDLE(handle), None)
-            if not connected and ctypes.get_last_error() != _ERROR_PIPE_CONNECTED:
-                if self._stop.is_set():
-                    break
-                error = ctypes.get_last_error()
-                raise WindowsBrokerError(f"ConnectNamedPipe failed (Windows error {error})")
-            with self._lock:
-                self._active_handle = handle
-            try:
-                _handle_connection(kernel32, handle, presenter=self._presenter, state_store=self._state_store)
-            finally:
+        self._serve_thread_id = int(kernel32.GetCurrentThreadId())
+        try:
+            while not self._stop.is_set():
+                connected = kernel32.ConnectNamedPipe(wintypes.HANDLE(handle), None)
+                if not connected and ctypes.get_last_error() != _ERROR_PIPE_CONNECTED:
+                    if self._stop.is_set():
+                        break
+                    error = ctypes.get_last_error()
+                    raise WindowsBrokerError(f"ConnectNamedPipe failed (Windows error {error})")
                 with self._lock:
-                    self._active_handle = None
-                if not self._stop.is_set():
-                    kernel32.DisconnectNamedPipe(wintypes.HANDLE(handle))
-        self.close()
+                    self._active_handle = handle
+                try:
+                    _handle_connection(kernel32, handle, presenter=self._presenter, state_store=self._state_store, secret_store=self._secret_store)
+                finally:
+                    with self._lock:
+                        self._active_handle = None
+                    if not self._stop.is_set():
+                        _wait_for_client_disconnect(kernel32, handle)
+                        if not self._stop.is_set():
+                            kernel32.DisconnectNamedPipe(wintypes.HANDLE(handle))
+        finally:
+            self._serve_thread_id = None
+            self.close()
 
     def close(self) -> None:
         with self._lock:
             self._stop.set()
             handle, self._handle = self._handle, None
             if handle is not None and self._kernel32 is not None:
+                # ConnectNamedPipe is synchronous. Closing its handle from a
+                # different thread does not reliably wake the blocked call;
+                # cancel that thread's pending I/O before releasing the pipe.
+                thread_id = self._serve_thread_id
+                if thread_id is not None:
+                    current_thread_id = int(self._kernel32.GetCurrentThreadId())
+                    if thread_id != current_thread_id:
+                        thread_handle = self._kernel32.OpenThread(
+                            0x0001, False, thread_id  # THREAD_TERMINATE
+                        )
+                        if thread_handle:
+                            self._kernel32.CancelSynchronousIo(thread_handle)
+                            self._kernel32.CloseHandle(thread_handle)
                 self._kernel32.CloseHandle(wintypes.HANDLE(handle))
             self._active_handle = None
             if self._descriptor is not None and self._kernel32 is not None:

@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Callable, Protocol, runtime_checkable
 
 
+NETWORK_IDENTITY_TOKEN_READ_PERMISSION = "network.identity.token.read"
 NETWORK_IDENTITY_READ_PERMISSION = "network.identity.read"
 _KEY_PREFIX = "nativerelay/network-identity/v1/"
 _KEY_BYTES = 32
@@ -40,6 +41,10 @@ class SecretStore(Protocol):
         self, name: str, factory: Callable[[], bytes]
     ) -> bytes:
         """Atomically return an existing secret or persist a newly generated one."""
+        ...
+
+    def set_secret(self, name: str, value: bytes) -> None:
+        """Replace a protected secret atomically."""
         ...
 
 
@@ -105,6 +110,19 @@ class NetworkIdentityVault:
     def _storage_name(app_id: str) -> str:
         encoded = base64.urlsafe_b64encode(app_id.encode("utf-8")).decode("ascii").rstrip("=")
         return _KEY_PREFIX + encoded
+
+    def rotate(self, app_id: str) -> None:
+        """Replace one consumer namespace key; previously issued tokens stop matching."""
+        app_id = self._validate_app_id(app_id)
+        setter = getattr(self._secret_store, "set_secret", None)
+        if not callable(setter):
+            raise RuntimeError("secret store does not support protected key rotation")
+        name = self._storage_name(app_id)
+        replacement = secrets.token_bytes(_KEY_BYTES)
+        with self._lock:
+            setter(name, replacement)
+            if self._secret_store.get_secret(name) != replacement:
+                raise RuntimeError("rotated HMAC key did not persist")
 
     def pseudonymize(self, app_id: str, kind: str, value: str) -> NetworkIdentityToken:
         """Return an app-scoped token; the raw value is never returned or logged."""

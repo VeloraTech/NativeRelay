@@ -15,7 +15,10 @@ import uuid
 from dataclasses import dataclass
 from typing import Callable, Protocol
 
-from .network_identity import NETWORK_IDENTITY_READ_PERMISSION
+from .network_identity import (
+    NETWORK_IDENTITY_READ_PERMISSION,
+    NETWORK_IDENTITY_TOKEN_READ_PERMISSION,
+)
 
 
 _ALLOWED_KINDS = frozenset({"ip", "mac"})
@@ -68,7 +71,7 @@ class NetworkIdentityRequest:
         object.__setattr__(self, "interfaces", interfaces)
         if not isinstance(self.one_time, bool):
             raise ValueError("one_time must be a boolean")
-        if self.permission != NETWORK_IDENTITY_READ_PERMISSION:
+        if self.permission not in {NETWORK_IDENTITY_READ_PERMISSION, NETWORK_IDENTITY_TOKEN_READ_PERMISSION}:
             raise ValueError("unsupported permission")
         if not kinds or not kinds.issubset(_ALLOWED_KINDS):
             raise ValueError("kinds must contain only 'ip' and/or 'mac'")
@@ -339,9 +342,25 @@ class GrantManager:
         return None
 
     def revoke(self, grant_id: str) -> bool:
+        """Revoke a grant only when the current OS peer owns it."""
+        if self._identity_provider is None:
+            self._record("denied", grant_id, "unknown", "unknown", "identity_unavailable")
+            return False
+        try:
+            identity = self._identity_provider.identify()
+        except Exception:
+            self._record("denied", grant_id, "unknown", "unknown", "identity_error")
+            return False
         with self._lock:
             grant = self._grants.get(grant_id)
-            if grant is None or grant.revoked:
+            if grant is None or grant.revoked or grant.identity != identity:
+                self._append_audit("denied", grant_id, identity.consumer_id,
+                                   grant.request.permission if grant else "unknown",
+                                   "grant_not_found_or_consumer_mismatch")
+                try:
+                    self._persist_locked()
+                except Exception:
+                    pass
                 return False
             grant.revoked = True
             self._append_audit("revoked", grant_id, grant.identity.consumer_id,

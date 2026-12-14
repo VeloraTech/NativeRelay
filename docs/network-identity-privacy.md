@@ -4,13 +4,13 @@ Status: the Linux and Windows broker paths now have OS-authenticated consent ada
 
 ## Permission boundary
 
-Raw IP and MAC addresses are sensitive data. They are not part of ordinary hardware profiles, resource snapshots, or the default telemetry API.
+Raw IP and MAC addresses are sensitive data. They are not part of ordinary hardware profiles, resource snapshots, or the default telemetry API. The preferred consumer path returns pseudonymous tokens; raw disclosure is a separate explicit permission.
 
-The separate permission is:
+Token permission: `network.identity.token.read`
 
-`network.identity.read`
+Raw disclosure permission: `network.identity.read`
 
-A requester must obtain a grant through the NativeRelay-owned broker, then submit that grant ID on a separate read request. The broker derives the caller identity from the accepted server-side IPC connection, restores grant state from the OS-protected vault, verifies the exact process identity and requested kinds/interfaces, durably consumes one-time authorization, and only then invokes the internal native collector. Raw values are returned only in the successful authorized read response.
+A requester must obtain a grant through the NativeRelay-owned broker, then submit that grant ID on a separate read request. The broker derives caller identity from the accepted server-side IPC connection, restores grant state from the OS-protected vault, verifies the exact process identity and requested kinds/interfaces, durably consumes one-time authorization, and only then invokes the internal native collector. Token requests use `network.identity.token.read`; raw requests require `network.identity.read`. Token requests are pseudonymized inside the broker using an HMAC key from OS-protected secret storage and a namespace derived from authenticated consumer ID, OS user, and executable SHA-256. No caller-supplied app ID or namespace is accepted. Only pseudonymous tokens cross IPC for token requests.
 
 The raw collector is deliberately not exported from `nativerelay.privacy`. It is an internal broker implementation module. Ordinary collectors remain metadata-only.
 
@@ -59,14 +59,15 @@ The internal native collector supports:
 - Linux: interface enumeration, the primary IPv4 address via interface ioctl, IPv6 addresses from `/proc/net/if_inet6`, and MAC addresses from sysfs. Tentative and DAD-failed IPv6 addresses are excluded.
 - Windows: active non-loopback adapters, IPv4/IPv6 unicast addresses, and physical MAC addresses via `GetAdaptersAddresses`.
 
-The strict version-1 IPC protocol supports two operations:
+The strict version-1 IPC protocol supports three operations:
 
-1. `request_grant`: asks for a platform-authenticated grant and returns a grant ID only.
-2. `read_identity`: supplies the grant ID and requested kinds/interfaces. The broker verifies the OS peer identity and scope, persists one-time use consumption, and only then collects and returns raw values.
+1. `request_grant`: asks for a platform-authenticated grant and returns a grant ID only. Its permission is either `network.identity.token.read` or `network.identity.read`.
+2. `read_identity_tokens`: supplies a token grant ID and requested kinds/interfaces. The broker verifies OS peer identity and scope, persists one-time use consumption, collects values internally, pseudonymizes them, and returns tokens only.
+3. `read_identity`: supplies a raw-read grant ID and requested kinds/interfaces. The broker verifies the separate raw permission and returns raw values only after explicit approval.
 
 Unknown fields, duplicate JSON keys, caller-supplied identity assertions, malformed grant IDs, out-of-scope kinds/interfaces, expired/revoked grants, storage errors, and collector failures all fail closed. A one-time grant is consumed once per complete collection operation, including a request for both IP and MAC.
 
-The client helpers are `request_network_identity_grant()` and `read_network_identity()`. An interactive end-to-end smoke test is provided at `scripts/network_identity_smoke.py`. Raw values are intentionally printed by that explicit smoke-test script only after the broker grants the read.
+The preferred client helpers are `request_network_identity_token_grant()` and `read_network_identity_tokens()`. Raw disclosure requires `request_raw_network_identity_grant()` and `read_raw_network_identity()`. Consumers can revoke their own grants with `revoke_network_identity_grant()` and rotate their own pseudonym key with `rotate_network_identity_tokens()`. Rotation changes future tokens for that consumer namespace; it cannot retract tokens already copied or shared. The legacy `request_network_identity_grant()` / `read_network_identity()` names remain compatibility aliases for the explicit raw flow; new consumers should use the token-first helpers. An interactive end-to-end smoke test is provided at `scripts/network_identity_smoke.py`. Raw values are intentionally printed by that explicit smoke-test script only after the broker grants the read.
 
 ## Automated and interactive validation
 
@@ -84,7 +85,7 @@ A CI pass does not substitute for these desktop tests. In particular, Linux requ
 
 ## Storage and pseudonyms
 
-Grant metadata and per-consumer HMAC keys remain protected by the OS secret store. The grant-state payload contains no raw network values. Pseudonyms generated by `NetworkIdentityVault` are app-scoped, stable while the protected key remains available, and still linkable within that namespace.
+Grant metadata and per-consumer HMAC keys remain protected by the OS secret store. The broker derives each token namespace from authenticated consumer identity (consumer ID, OS user, executable digest), not a caller-controlled application identifier. Tokens are stable across launches while the protected key remains unchanged and remain linkable within that consumer namespace. The grant-state payload contains no raw network values. Pseudonyms generated by `NetworkIdentityVault` are app-scoped, stable while the protected key remains available, and still linkable within that namespace.
 
 ## Remaining work
 

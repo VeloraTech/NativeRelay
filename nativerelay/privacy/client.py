@@ -1,8 +1,4 @@
-"""Small client for the NativeRelay-owned local privacy broker.
-
-Raw values are returned only by read_network_identity after the broker
-validates the OS-derived peer identity and consumes the matching grant.
-"""
+"""Client for the NativeRelay local privacy broker. Token access is preferred; raw values require a separate explicit permission."""
 from __future__ import annotations
 
 import json
@@ -12,6 +8,7 @@ import struct
 import sys
 
 from .broker_protocol import MAX_MESSAGE_BYTES, frame
+from .network_identity import NETWORK_IDENTITY_READ_PERMISSION, NETWORK_IDENTITY_TOKEN_READ_PERMISSION
 
 _PIPE = r"\\.\pipe\NativeRelay.NetworkIdentity.v1"
 
@@ -126,13 +123,10 @@ def _exchange(payload: bytes) -> dict:
     return data
 
 
-def request_network_identity_grant(
-    *, kinds=("ip", "mac"), interfaces=(), ttl_seconds: int = 900,
-    one_time: bool = True,
-) -> str:
+def _request_grant(permission, *, kinds=("ip", "mac"), interfaces=(), ttl_seconds: int = 900, one_time: bool = True) -> str:
     payload = json.dumps({
         "version": 1, "operation": "request_grant",
-        "permission": "network.identity.read",
+        "permission": permission,
         "kinds": list(kinds), "interfaces": list(interfaces),
         "ttl_seconds": ttl_seconds, "one_time": one_time,
     }, separators=(",", ":")).encode("utf-8")
@@ -142,15 +136,53 @@ def request_network_identity_grant(
     return response["grant_id"]
 
 
-def read_network_identity(
-    grant_id: str, *, kinds=("ip", "mac"), interfaces=(),
-) -> list[dict[str, object]]:
+def request_network_identity_token_grant(*, kinds=("ip", "mac"), interfaces=(), ttl_seconds: int = 900, one_time: bool = True) -> str:
+    """Request pseudonymous network identity access."""
+    return _request_grant(NETWORK_IDENTITY_TOKEN_READ_PERMISSION, kinds=kinds, interfaces=interfaces, ttl_seconds=ttl_seconds, one_time=one_time)
+
+def request_raw_network_identity_grant(*, kinds=("ip", "mac"), interfaces=(), ttl_seconds: int = 900, one_time: bool = True) -> str:
+    """Request explicit permission to disclose raw network identifiers."""
+    return _request_grant(NETWORK_IDENTITY_READ_PERMISSION, kinds=kinds, interfaces=interfaces, ttl_seconds=ttl_seconds, one_time=one_time)
+
+def request_network_identity_grant(*, kinds=("ip", "mac"), interfaces=(), ttl_seconds: int = 900, one_time: bool = True) -> str:
+    """Compatibility alias for the explicit raw identity grant."""
+    return request_raw_network_identity_grant(kinds=kinds, interfaces=interfaces, ttl_seconds=ttl_seconds, one_time=one_time)
+
+def _read(grant_id: str, operation: str, response_field: str, *, kinds=("ip", "mac"), interfaces=()) -> list[dict[str, object]]:
     payload = json.dumps({
-        "version": 1, "operation": "read_identity",
+        "version": 1, "operation": operation,
         "grant_id": grant_id, "kinds": list(kinds),
         "interfaces": list(interfaces),
     }, separators=(",", ":")).encode("utf-8")
     response = _exchange(payload)
-    if response.get("granted") is not True or not isinstance(response.get("identities"), list):
+    if response.get("granted") is not True or not isinstance(response.get(response_field), list):
         raise BrokerClientError(f"network identity read denied: {response.get('reason', 'unknown')}")
-    return response["identities"]
+    return response[response_field]
+
+def rotate_network_identity_tokens() -> None:
+    """Rotate the authenticated consumer's protected HMAC key and invalidate old tokens."""
+    payload = json.dumps({"version": 1, "operation": "rotate_identity_tokens"}, separators=(",", ":")).encode("utf-8")
+    response = _exchange(payload)
+    if response.get("granted") is not True:
+        raise BrokerClientError(f"network identity token rotation denied: {response.get('reason', 'unknown')}")
+
+
+def revoke_network_identity_grant(grant_id: str) -> None:
+    """Revoke a grant belonging to the current OS-authenticated consumer."""
+    payload = json.dumps({"version": 1, "operation": "revoke_grant", "grant_id": grant_id}, separators=(",", ":")).encode("utf-8")
+    response = _exchange(payload)
+    if response.get("granted") is not True:
+        raise BrokerClientError(f"network identity grant revocation denied: {response.get('reason', 'unknown')}")
+
+
+def read_network_identity_tokens(grant_id: str, *, kinds=("ip", "mac"), interfaces=()) -> list[dict[str, object]]:
+    """Read pseudonymous tokens; raw identifiers are not returned."""
+    return _read(grant_id, "read_identity_tokens", "identity_tokens", kinds=kinds, interfaces=interfaces)
+
+def read_raw_network_identity(grant_id: str, *, kinds=("ip", "mac"), interfaces=()) -> list[dict[str, object]]:
+    """Read raw values after explicit raw permission."""
+    return _read(grant_id, "read_identity", "identities", kinds=kinds, interfaces=interfaces)
+
+def read_network_identity(grant_id: str, *, kinds=("ip", "mac"), interfaces=()) -> list[dict[str, object]]:
+    """Compatibility alias for the explicit raw identity read."""
+    return read_raw_network_identity(grant_id, kinds=kinds, interfaces=interfaces)

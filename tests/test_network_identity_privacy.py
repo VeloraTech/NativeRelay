@@ -27,6 +27,10 @@ class TestSecretStore:
                 self.values[name] = factory()
             return self.values[name]
 
+    def set_secret(self, name, value):
+        with self.lock:
+            self.values[name] = value
+
 
 class NetworkIdentityVaultTests(unittest.TestCase):
     def setUp(self):
@@ -79,6 +83,12 @@ class NetworkIdentityVaultTests(unittest.TestCase):
     def test_invalid_app_id_is_rejected(self):
         with self.assertRaises(ValueError):
             self.vault.pseudonymize(" ", "ip", "192.0.2.1")
+
+    def test_rotation_changes_tokens(self):
+        first = self.vault.pseudonymize("app", "ip", "192.0.2.1").token
+        self.vault.rotate("app")
+        second = self.vault.pseudonymize("app", "ip", "192.0.2.1").token
+        self.assertNotEqual(first, second)
 
     def test_secret_store_is_required(self):
         with self.assertRaises(TypeError):
