@@ -110,6 +110,64 @@ def _configure_credential_buffer_free(ole32):
     return free
 
 
+def _get_current_windows_username() -> str:
+    """Return the current account as DOMAIN\\user when Windows can resolve it."""
+    try:
+        secur32 = ctypes.WinDLL("secur32.dll", use_last_error=True)
+        get_username = secur32.GetUserNameExW
+        get_username.argtypes = [
+            ctypes.c_int, wintypes.LPWSTR, ctypes.POINTER(wintypes.ULONG),
+        ]
+        get_username.restype = wintypes.BOOL
+        # NameSamCompatible produces a form accepted by Windows credential APIs.
+        buffer = ctypes.create_unicode_buffer(512)
+        size = wintypes.ULONG(len(buffer))
+        if get_username(2, buffer, ctypes.byref(size)) and buffer.value:
+            return buffer.value
+    except (AttributeError, OSError):
+        pass
+
+    # A local fallback is useful on unusual/domain-disconnected configurations.
+    try:
+        advapi = ctypes.WinDLL("advapi32.dll", use_last_error=True)
+        get_user = advapi.GetUserNameW
+        get_user.argtypes = [wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+        get_user.restype = wintypes.BOOL
+        fallback = ctypes.create_unicode_buffer(256)
+        fallback_size = wintypes.DWORD(len(fallback))
+        if get_user(fallback, ctypes.byref(fallback_size)) and fallback.value:
+            return fallback.value
+    except (AttributeError, OSError):
+        pass
+    return ""
+
+
+def _pack_username_for_credential_prompt(credui, username: str):
+    """Create a temporary CredUI input blob that prefills only the account name."""
+    if not username:
+        return None
+    try:
+        pack = credui.CredPackAuthenticationBufferW
+        pack.argtypes = [
+            wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR,
+            wintypes.LPVOID, ctypes.POINTER(wintypes.DWORD),
+        ]
+        pack.restype = wintypes.BOOL
+        size = wintypes.DWORD(0)
+        ctypes.set_last_error(0)
+        if pack(0, username, "", None, ctypes.byref(size)) or not size.value:
+            return None
+        if ctypes.get_last_error() not in (122, 234):  # insufficient buffer / more data
+            return None
+        packed = ctypes.create_string_buffer(size.value)
+        if not pack(0, username, "", packed, ctypes.byref(size)):
+            ctypes.memset(ctypes.addressof(packed), 0, ctypes.sizeof(packed))
+            return None
+        return packed
+    except (AttributeError, OSError):
+        return None
+
+
 class WindowsSecureCredentialPresenter:
     """Re-authenticate the current Windows account using the OS secure prompt.
 
@@ -202,8 +260,10 @@ class WindowsSecureCredentialPresenter:
             f"Data: {kinds}\nInterfaces: {interfaces}\n"
             f"Duration: {request.ttl_seconds} seconds\n"
             f"Use: {'one read' if request.one_time else 'until expiry or revocation'}\n\n"
-            "Enter credentials for the Windows account shown. Credentials are "
-            "not saved by NativeRelay."
+            "The current Windows account name is prefilled when available; you may edit it. "
+            "Enter the account password to approve. If this account has no password, leave "
+            "the password blank and submit. Windows Hello PIN and biometric verification "
+            "are not supported by this NativeRelay release. Credentials are never saved."
         )
         info = _CREDUI_INFO(
             ctypes.sizeof(_CREDUI_INFO), None, message,
@@ -213,11 +273,22 @@ class WindowsSecureCredentialPresenter:
         auth_buffer = wintypes.LPVOID()
         auth_size = wintypes.ULONG()
         save = wintypes.BOOL(False)
-        status = prompt(
-            ctypes.byref(info), 0, ctypes.byref(auth_package), None, 0,
-            ctypes.byref(auth_buffer), ctypes.byref(auth_size), ctypes.byref(save),
-            self.CREDUIWIN_SECURE_PROMPT,
-        )
+        # A packed username with an empty password prefills the account field
+        # without supplying or persisting a secret. If Windows cannot resolve the
+        # current account, keep the prompt usable for manual username entry.
+        prefilled_username = _get_current_windows_username()
+        input_buffer = _pack_username_for_credential_prompt(credui, prefilled_username)
+        try:
+            status = prompt(
+                ctypes.byref(info), 0, ctypes.byref(auth_package),
+                ctypes.cast(input_buffer, wintypes.LPVOID) if input_buffer is not None else None,
+                ctypes.sizeof(input_buffer) if input_buffer is not None else 0,
+                ctypes.byref(auth_buffer), ctypes.byref(auth_size), ctypes.byref(save),
+                self.CREDUIWIN_SECURE_PROMPT,
+            )
+        finally:
+            if input_buffer is not None:
+                ctypes.memset(ctypes.addressof(input_buffer), 0, ctypes.sizeof(input_buffer))
         if status != 0:
             if status == 1223:  # ERROR_CANCELLED: the user explicitly dismissed the prompt.
                 return False
@@ -242,13 +313,23 @@ class WindowsSecureCredentialPresenter:
                 password_buffer, ctypes.byref(password_len),
             )
             if not ok:
-                raise PlatformConsentUnavailable("Windows credential response could not be unpacked")
+                raise PlatformConsentUnavailable(
+                    "Windows could not read the selected credential type. Use the Password option; "
+                    "Windows Hello PIN and biometric sign-in are not supported yet."
+                )
             if not advapi.LogonUserW(
                 username.value, domain.value or None, ctypes.cast(password_buffer, wintypes.LPCWSTR),
                 self.LOGON32_LOGON_INTERACTIVE, self.LOGON32_PROVIDER_DEFAULT,
                 ctypes.byref(token),
             ):
-                raise PlatformConsentUnavailable(f"Windows account authentication failed (Windows error {ctypes.get_last_error()})")
+                error = ctypes.get_last_error()
+                if error == 1326:  # ERROR_LOGON_FAILURE
+                    raise PlatformConsentUnavailable(
+                        "Windows did not accept these account credentials. Check the username/password; "
+                        "for an account without a password, submit with the password field blank. "
+                        "Windows Hello PIN is not supported yet."
+                    )
+                raise PlatformConsentUnavailable(f"Windows account authentication failed (Windows error {error})")
 
             required = wintypes.DWORD()
             advapi.GetTokenInformation(token, self.TOKEN_USER_CLASS, None, 0, ctypes.byref(required))
