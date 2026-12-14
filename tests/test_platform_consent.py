@@ -74,20 +74,21 @@ class PlatformConsentTests(unittest.TestCase):
             with self.assertRaisesRegex(PlatformConsentUnavailable, "credential prompt was not launched"):
                 presenter.present(invalid_identity, REQUEST)
 
-    def test_windows_credential_buffer_uses_advapi32_cred_free(self):
+    def test_windows_credential_buffer_uses_com_task_free(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
         from nativerelay.privacy.platform_consent import _configure_credential_buffer_free
 
-        cred_free = Mock()
-        advapi = SimpleNamespace(CredFree=cred_free)
-        configured = _configure_credential_buffer_free(advapi)
-        self.assertIs(configured, cred_free)
-        self.assertIsNone(cred_free.restype)
-        self.assertEqual(len(cred_free.argtypes), 1)
+        task_free = Mock()
+        ole32 = SimpleNamespace(CoTaskMemFree=task_free)
+        configured = _configure_credential_buffer_free(ole32)
+        self.assertIs(configured, task_free)
+        self.assertIsNone(task_free.restype)
+        self.assertEqual(len(task_free.argtypes), 1)
 
     def test_windows_uses_secure_desktop_flag(self):
-        self.assertEqual(WindowsSecureCredentialPresenter.CREDUIWIN_SECURE_PROMPT, 0x10000)
+        self.assertEqual(WindowsSecureCredentialPresenter.CREDUIWIN_SECURE_PROMPT, 0x1000)
+        self.assertFalse(hasattr(WindowsSecureCredentialPresenter, "CREDUIWIN_GENERIC"))
         self.assertEqual(WindowsSecureCredentialPresenter.LOGON32_LOGON_INTERACTIVE, 2)
 
     @patch("nativerelay.privacy.platform_consent.sys.platform", "linux")
