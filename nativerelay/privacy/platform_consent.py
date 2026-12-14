@@ -168,6 +168,22 @@ def _pack_username_for_credential_prompt(credui, username: str):
         return None
 
 
+def _resolve_windows_logon_account(username: str, domain: str) -> tuple[str, str]:
+    """Normalize CredUI account fields for LogonUserW.
+
+    CredUI may return DOMAIN\\user as a single username with an empty domain.
+    For a local SAM account with no explicit domain, LogonUserW must be given
+    the local computer domain ('.') rather than the caller's default domain.
+    """
+    username = username or ""
+    domain = domain or ""
+    if not domain and "\\\\" in username:
+        domain, username = username.split("\\\\", 1)
+    if not domain:
+        domain = "."
+    return username, domain
+
+
 class WindowsSecureCredentialPresenter:
     """Re-authenticate the current Windows account using the OS secure prompt.
 
@@ -317,8 +333,13 @@ class WindowsSecureCredentialPresenter:
                     "Windows could not read the selected credential type. Use the Password option; "
                     "Windows Hello PIN and biometric sign-in are not supported yet."
                 )
+            logon_username, logon_domain = _resolve_windows_logon_account(
+                username.value, domain.value
+            )
+            if not logon_username:
+                raise PlatformConsentUnavailable("Windows returned an empty account name")
             if not advapi.LogonUserW(
-                username.value, domain.value or None, ctypes.cast(password_buffer, wintypes.LPCWSTR),
+                logon_username, logon_domain, ctypes.cast(password_buffer, wintypes.LPCWSTR),
                 self.LOGON32_LOGON_INTERACTIVE, self.LOGON32_PROVIDER_DEFAULT,
                 ctypes.byref(token),
             ):
