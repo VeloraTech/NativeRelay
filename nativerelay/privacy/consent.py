@@ -5,6 +5,7 @@ prompt and no requesting process can provide a presenter or approval value.
 """
 from __future__ import annotations
 
+import logging
 from typing import Protocol
 
 from .grants import (
@@ -13,6 +14,8 @@ from .grants import (
     ConsentDecision,
     NetworkIdentityRequest,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class ConsentPresenter(Protocol):
@@ -52,4 +55,8 @@ class TrustedLocalConsentBroker:
                 return ConsentDecision(False, current_identity, request, "consent_not_approved_or_consumer_exited")
             return ConsentDecision(True, current_identity, request)
         except Exception as exc:
+            # Keep the public denial reason stable and safe. The traceback is
+            # useful for diagnosing OS/API failures and contains no local-variable
+            # dumps, request payloads, or credential contents.
+            logger.exception("NativeRelay consent presenter failed (%s)", type(exc).__name__)
             return ConsentDecision(False, identity, request, f"consent_presenter_error:{type(exc).__name__}")
