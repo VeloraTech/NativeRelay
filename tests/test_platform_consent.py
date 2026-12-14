@@ -91,6 +91,30 @@ class PlatformConsentTests(unittest.TestCase):
         self.assertFalse(hasattr(WindowsSecureCredentialPresenter, "CREDUIWIN_GENERIC"))
         self.assertEqual(WindowsSecureCredentialPresenter.LOGON32_LOGON_INTERACTIVE, 2)
 
+    def test_windows_local_logon_account_uses_local_computer_domain(self):
+        from nativerelay.privacy.platform_consent import _resolve_windows_logon_account
+
+        self.assertEqual(
+            _resolve_windows_logon_account("alice", ""),
+            ("alice", "."),
+        )
+
+    def test_windows_logon_account_splits_domain_qualified_username(self):
+        from nativerelay.privacy.platform_consent import _resolve_windows_logon_account
+
+        self.assertEqual(
+            _resolve_windows_logon_account("WORKSTATION\\alice", ""),
+            ("alice", "WORKSTATION"),
+        )
+
+    def test_windows_logon_account_preserves_explicit_domain(self):
+        from nativerelay.privacy.platform_consent import _resolve_windows_logon_account
+
+        self.assertEqual(
+            _resolve_windows_logon_account("alice", "WORKGROUP"),
+            ("alice", "WORKGROUP"),
+        )
+
     def test_windows_username_prefill_blob_uses_empty_password(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
