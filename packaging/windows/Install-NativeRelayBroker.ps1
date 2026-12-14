@@ -23,7 +23,13 @@ if (-not (Test-Path -LiteralPath $Broker)) {
 $Action = New-ScheduledTaskAction -Execute $Broker -WorkingDirectory (Split-Path $Broker -Parent)
 $Trigger = New-ScheduledTaskTrigger -AtLogOn -User $CurrentUser
 $Principal = New-ScheduledTaskPrincipal -UserId $CurrentUser -LogonType Interactive -RunLevel Limited
-$Settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -RestartCount 5 -RestartInterval (New-TimeSpan -Seconds 30) -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable
-Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Principal $Principal -Settings $Settings -Description "NativeRelay per-user privacy broker; runs only in the interactive user's session." -Force | Out-Null
-Start-ScheduledTask -TaskName $TaskName
-Write-Host "NativeRelay broker installed and started for $CurrentUser."
+$Settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable
+try {
+    Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Principal $Principal -Settings $Settings -Description "NativeRelay per-user privacy broker; runs only in the interactive user's session." -Force -ErrorAction Stop | Out-Null
+    $RegisteredTask = Get-ScheduledTask -TaskName $TaskName -ErrorAction Stop
+    if ($RegisteredTask.State -eq "Disabled") { throw "The NativeRelay broker task is disabled." }
+    Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop
+    Write-Host "NativeRelay broker task installed and start requested for $CurrentUser."
+} catch {
+    throw "NativeRelay broker task installation/start failed: $($_.Exception.Message)"
+}
