@@ -136,7 +136,7 @@ class WindowsSecureCredentialPresenter:
 
     def present(self, identity: ConsumerIdentity, request: NetworkIdentityRequest) -> bool:
         if not identity.user_id.startswith("sid:") or "/session:" not in identity.user_id:
-            return False
+            raise PlatformConsentUnavailable("caller identity is missing its authenticated Windows SID/session; credential prompt was not launched")
         credui = ctypes.WinDLL("credui.dll", use_last_error=True)
         advapi = ctypes.WinDLL("advapi32.dll", use_last_error=True)
         kernel = ctypes.WinDLL("kernel32.dll", use_last_error=True)
@@ -211,8 +211,12 @@ class WindowsSecureCredentialPresenter:
             ctypes.byref(auth_buffer), ctypes.byref(auth_size), ctypes.byref(save),
             self.CREDUIWIN_GENERIC | self.CREDUIWIN_SECURE_PROMPT,
         )
-        if status != 0 or not auth_buffer:
-            return False
+        if status != 0:
+            if status == 1223:  # ERROR_CANCELLED: the user explicitly dismissed the prompt.
+                return False
+            raise PlatformConsentUnavailable(f"Windows credential prompt failed before authentication (CredUI status {status})")
+        if not auth_buffer:
+            raise PlatformConsentUnavailable("Windows credential prompt returned no authentication buffer")
 
         token = wintypes.HANDLE()
         sid_ptr = wintypes.LPWSTR()
@@ -231,13 +235,13 @@ class WindowsSecureCredentialPresenter:
                 password_buffer, ctypes.byref(password_len),
             )
             if not ok:
-                return False
+                raise PlatformConsentUnavailable("Windows credential response could not be unpacked")
             if not advapi.LogonUserW(
                 username.value, domain.value or None, ctypes.cast(password_buffer, wintypes.LPCWSTR),
                 self.LOGON32_LOGON_INTERACTIVE, self.LOGON32_PROVIDER_DEFAULT,
                 ctypes.byref(token),
             ):
-                return False
+                raise PlatformConsentUnavailable(f"Windows account authentication failed (Windows error {ctypes.get_last_error()})")
 
             required = wintypes.DWORD()
             advapi.GetTokenInformation(token, self.TOKEN_USER_CLASS, None, 0, ctypes.byref(required))
