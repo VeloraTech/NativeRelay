@@ -91,6 +91,36 @@ class PlatformConsentTests(unittest.TestCase):
         self.assertFalse(hasattr(WindowsSecureCredentialPresenter, "CREDUIWIN_GENERIC"))
         self.assertEqual(WindowsSecureCredentialPresenter.LOGON32_LOGON_INTERACTIVE, 2)
 
+    def test_windows_username_prefill_blob_uses_empty_password(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from nativerelay.privacy.platform_consent import _pack_username_for_credential_prompt
+
+        calls = []
+        def pack(flags, username, password, output, size):
+            calls.append((flags, username, password, output))
+            if output is None:
+                size._obj.value = 64
+                import ctypes
+                ctypes.set_last_error(122)
+                return False
+            size._obj.value = 64
+            return True
+
+        fake_pack = Mock(side_effect=pack)
+        with patch("nativerelay.privacy.platform_consent.ctypes.set_last_error", create=True), \
+             patch("nativerelay.privacy.platform_consent.ctypes.get_last_error", return_value=122, create=True):
+            packed = _pack_username_for_credential_prompt(
+                SimpleNamespace(CredPackAuthenticationBufferW=fake_pack), "MACHINE\\alice"
+            )
+            self.assertIsNotNone(packed)
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(calls[0][1:3], ("MACHINE\\alice", ""))
+            self.assertEqual(calls[1][1:3], ("MACHINE\\alice", ""))
+            self.assertIsNone(_pack_username_for_credential_prompt(
+                SimpleNamespace(CredPackAuthenticationBufferW=fake_pack), ""
+            ))
+
     @patch("nativerelay.privacy.platform_consent.sys.platform", "linux")
     def test_platform_factory_selects_polkit(self):
         with patch.object(PolkitConsentPresenter, "__init__", return_value=None):
