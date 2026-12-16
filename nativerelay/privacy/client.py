@@ -30,14 +30,99 @@ def _read_exact_socket(connection: socket.socket, size: int) -> bytes:
     return bytes(chunks)
 
 
-def _exchange_linux(payload: bytes) -> bytes:
+def _linux_socket_path() -> str:
     runtime = os.environ.get("XDG_RUNTIME_DIR")
     if not runtime:
         raise BrokerClientError("XDG_RUNTIME_DIR is unavailable")
-    path = os.path.join(runtime, "nativerelay", "broker.sock")
+    return os.path.join(runtime, "nativerelay", "broker.sock")
+
+
+def _linux_broker_reachable(path: str) -> bool:
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+            probe.settimeout(0.25)
+            probe.connect(path)
+        return True
+    except OSError:
+        return False
+
+
+def _start_linux_broker(path: str) -> None:
+    """Start the per-user broker without requiring a manual service command."""
+    unit = "nativerelay-broker.service"
+    systemctl = None
+    try:
+        systemctl = subprocess.run(
+            ["systemctl", "--user", "show", unit, "--property=LoadState", "--value"],
+            check=False, capture_output=True, text=True, timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        systemctl = None
+
+    if systemctl is not None and systemctl.returncode == 0 and systemctl.stdout.strip() == "loaded":
+        try:
+            started = subprocess.run(
+                ["systemctl", "--user", "start", unit],
+                check=False, capture_output=True, text=True, timeout=20,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise BrokerClientError(
+                "could not start the NativeRelay user service automatically; "
+                "inspect 'journalctl --user -u nativerelay-broker'"
+            ) from exc
+        if started.returncode != 0:
+            detail = (started.stderr or started.stdout).strip()
+            suffix = f": {detail}" if detail else ""
+            raise BrokerClientError(
+                "NativeRelay user service failed to start automatically"
+                + suffix
+                + "; inspect 'journalctl --user -u nativerelay-broker'"
+            )
+    else:
+        # Portable fallback for environments where the optional user unit
+        # has not been installed (for example, a development checkout).
+        state_home = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
+        log_dir = Path(state_home) / "nativerelay" / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_path = log_dir / "privacy-broker.log"
+        try:
+            with log_path.open("a", encoding="utf-8") as broker_log:
+                subprocess.Popen(
+                    [sys.executable, "-m", "nativerelay.privacy.broker_host"],
+                    stdin=subprocess.DEVNULL, stdout=broker_log, stderr=subprocess.STDOUT,
+                    close_fds=True, start_new_session=True,
+                )
+        except OSError as exc:
+            raise BrokerClientError(
+                f"could not auto-start NativeRelay broker ({type(exc).__name__})"
+            ) from exc
+
+    # A socket pathname may survive an orderly stop. Only a successful
+    # connect proves that a broker is actually listening.
+    for _ in range(100):
+        if _linux_broker_reachable(path):
+            return
+        time.sleep(0.1)
+    raise BrokerClientError(
+        "NativeRelay broker did not become ready; inspect "
+        "'journalctl --user -u nativerelay-broker' or "
+        "~/.local/state/nativerelay/logs/privacy-broker.log"
+    )
+
+
+def _exchange_linux(payload: bytes) -> bytes:
+    path = _linux_socket_path()
+    if not _linux_broker_reachable(path):
+        _start_linux_broker(path)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
         connection.settimeout(180)
-        connection.connect(path)
+        try:
+            connection.connect(path)
+        except (ConnectionRefusedError, FileNotFoundError):
+            # Recover from a broker stopping between the readiness check and
+            # the real request; do not mistake a stale socket for readiness.
+            _start_linux_broker(path)
+            connection.connect(path)
         connection.sendall(frame(payload))
         size = struct.unpack("!I", _read_exact_socket(connection, 4))[0]
         if size < 1 or size > MAX_MESSAGE_BYTES:
