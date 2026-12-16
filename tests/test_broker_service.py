@@ -140,6 +140,42 @@ class BrokerCollectionBoundaryTests(unittest.TestCase):
         self.assertFalse(self.read(grant_id, operation="read_identity")["granted"])
         self.assertEqual(self.calls, [])
 
+    def test_raw_grant_cannot_authorize_token_read(self):
+        grant_id = self.issue(permission="network.identity.read")
+        denied = self.read(grant_id, operation="read_identity_tokens")
+        self.assertFalse(denied["granted"])
+        self.assertEqual(self.calls, [])
+
+    def test_broker_token_rotation_changes_only_current_consumers_namespace(self):
+        first = self.read(
+            self.issue(permission=NETWORK_IDENTITY_TOKEN_READ_PERMISSION),
+            operation="read_identity_tokens",
+        )["identity_tokens"]
+        rotate = json.dumps({
+            "version": 1, "operation": "rotate_identity_tokens",
+        }).encode()
+        rotated = json.loads(process_request(
+            rotate, identity_provider=self.provider, presenter=self.presenter,
+            state_store=self.store, secret_store=self.secrets, collector=self.collector,
+        ))
+        self.assertTrue(rotated["granted"])
+        second = self.read(
+            self.issue(permission=NETWORK_IDENTITY_TOKEN_READ_PERMISSION),
+            operation="read_identity_tokens",
+        )["identity_tokens"]
+        self.assertNotEqual(first, second)
+
+    def test_token_rotation_fails_closed_without_protected_secret_store(self):
+        rotate = json.dumps({
+            "version": 1, "operation": "rotate_identity_tokens",
+        }).encode()
+        response = json.loads(process_request(
+            rotate, identity_provider=self.provider, presenter=self.presenter,
+            state_store=self.store, secret_store=None, collector=self.collector,
+        ))
+        self.assertFalse(response["granted"])
+        self.assertEqual(response["reason"], "protected_secret_store_unavailable")
+
     def test_raw_values_are_not_collected_before_a_valid_grant(self):
         response = self.read("0" * 32)
         self.assertFalse(response["granted"])
