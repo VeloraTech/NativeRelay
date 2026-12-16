@@ -7,6 +7,43 @@ from nativerelay.privacy import client
 
 
 class BrokerClientTests(unittest.TestCase):
+    @patch("nativerelay.privacy.client.time.sleep")
+    @patch("nativerelay.privacy.client._linux_broker_reachable", side_effect=[False, True])
+    @patch("nativerelay.privacy.client.subprocess.run")
+    def test_linux_auto_starts_installed_user_service(self, run, reachable, sleep):
+        from types import SimpleNamespace
+
+        run.side_effect = [
+            SimpleNamespace(returncode=0, stdout="loaded", stderr=""),
+            SimpleNamespace(returncode=0, stdout="", stderr=""),
+        ]
+        client._start_linux_broker("/run/user/1000/nativerelay/broker.sock")
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_args.args[0], ["systemctl", "--user", "start", "nativerelay-broker.service"])
+
+    @patch("nativerelay.privacy.client.subprocess.Popen")
+    @patch("nativerelay.privacy.client.subprocess.run")
+    @patch("nativerelay.privacy.client.Path.open")
+    def test_linux_falls_back_to_user_process_when_unit_is_missing(self, open_log, run, popen):
+        from types import SimpleNamespace
+
+        run.return_value = SimpleNamespace(returncode=1, stdout="", stderr="Unit not found")
+        with patch("nativerelay.privacy.client._linux_broker_reachable", return_value=True):
+            client._start_linux_broker("/run/user/1000/nativerelay/broker.sock")
+        popen.assert_called_once()
+        self.assertIn("nativerelay.privacy.broker_host", popen.call_args.args[0])
+
+    @patch("nativerelay.privacy.client.subprocess.run")
+    def test_linux_reports_systemd_start_failure_without_spawning_duplicate(self, run):
+        from types import SimpleNamespace
+
+        run.side_effect = [
+            SimpleNamespace(returncode=0, stdout="loaded", stderr=""),
+            SimpleNamespace(returncode=1, stdout="", stderr="failed"),
+        ]
+        with self.assertRaisesRegex(client.BrokerClientError, "failed to start automatically"):
+            client._start_linux_broker("/run/user/1000/nativerelay/broker.sock")
+
     @patch("nativerelay.privacy.client._exchange")
     def test_token_grant_uses_separate_permission(self, exchange):
         exchange.return_value = {"version": 1, "granted": True, "grant_id": "d" * 32}
