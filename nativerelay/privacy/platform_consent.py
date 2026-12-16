@@ -14,9 +14,12 @@ import sys
 from ctypes import wintypes
 
 from .grants import ConsumerIdentity, NetworkIdentityRequest
+from .network_identity import NETWORK_IDENTITY_READ_PERMISSION, NETWORK_IDENTITY_TOKEN_READ_PERMISSION
 
 POLKIT_ACTION_ID = "org.nativerelay.network-identity.read"
+POLKIT_TOKEN_ACTION_ID = "org.nativerelay.network-identity.token.read"
 POLKIT_POLICY_PATH = "packaging/polkit/org.nativerelay.network-identity.read.policy"
+POLKIT_TOKEN_POLICY_PATH = "packaging/polkit/org.nativerelay.network-identity.token.read.policy"
 
 
 class PlatformConsentUnavailable(RuntimeError):
@@ -26,7 +29,7 @@ class PlatformConsentUnavailable(RuntimeError):
 class PolkitConsentPresenter:
     """Use the active system Polkit authentication agent; never draw our own UI."""
 
-    def __init__(self, *, timeout_seconds: int = 120, pkcheck_path: str | None = None, policy_path: str = "/usr/share/polkit-1/actions/org.nativerelay.network-identity.read.policy"):
+    def __init__(self, *, timeout_seconds: int = 120, pkcheck_path: str | None = None, policy_path: str = "/usr/share/polkit-1/actions/org.nativerelay.network-identity.read.policy", token_policy_path: str = "/usr/share/polkit-1/actions/org.nativerelay.network-identity.token.read.policy"):
         if sys.platform != "linux":
             raise OSError("Polkit consent is available only on Linux")
         if type(timeout_seconds) is not int or not 10 <= timeout_seconds <= 300:
@@ -34,17 +37,22 @@ class PolkitConsentPresenter:
         self.timeout_seconds = timeout_seconds
         self.pkcheck_path = pkcheck_path or shutil.which("pkcheck")
         self.policy_path = policy_path
+        self.token_policy_path = token_policy_path
         if not self.pkcheck_path or not os.path.isabs(self.pkcheck_path):
             raise PlatformConsentUnavailable("pkcheck is unavailable")
 
     def preflight(self) -> None:
-        try:
-            with open(self.policy_path, "r", encoding="utf-8") as policy_file:
-                policy = policy_file.read()
-        except OSError as exc:
-            raise PlatformConsentUnavailable("NativeRelay Polkit policy is not installed") from exc
-        if POLKIT_ACTION_ID not in policy or "<allow_active>auth_self</allow_active>" not in policy:
-            raise PlatformConsentUnavailable("NativeRelay Polkit policy is invalid or too permissive")
+        for path, action_id in (
+            (self.policy_path, POLKIT_ACTION_ID),
+            (self.token_policy_path, POLKIT_TOKEN_ACTION_ID),
+        ):
+            try:
+                with open(path, "r", encoding="utf-8") as policy_file:
+                    policy = policy_file.read()
+            except OSError as exc:
+                raise PlatformConsentUnavailable("NativeRelay token and raw Polkit policies must both be installed") from exc
+            if action_id not in policy or "<allow_active>auth_self</allow_active>" not in policy:
+                raise PlatformConsentUnavailable("NativeRelay Polkit policy is invalid or too permissive")
         result = subprocess.run(
             [self.pkcheck_path, "--version"],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -64,11 +72,18 @@ class PolkitConsentPresenter:
                 return False
         except (ValueError, AttributeError):
             return False
+        # Token access and raw disclosure are distinct OS authorization actions.
         # Polkit obtains the process subject from the kernel, not from a UI value.
         # The active desktop's registered Polkit agent renders the authentication UI.
+        action_id = {
+            NETWORK_IDENTITY_TOKEN_READ_PERMISSION: POLKIT_TOKEN_ACTION_ID,
+            NETWORK_IDENTITY_READ_PERMISSION: POLKIT_ACTION_ID,
+        }.get(request.permission)
+        if action_id is None:
+            return False
         command = [
             self.pkcheck_path,
-            "--action-id", POLKIT_ACTION_ID,
+            "--action-id", action_id,
             "--process", str(identity.pid),
             "--detail", "application=" + identity.executable,
             "--detail", "sha256=" + identity.executable_sha256,
@@ -265,6 +280,11 @@ class WindowsSecureCredentialPresenter:
 
         kinds = ", ".join(sorted(request.kinds))
         interfaces = ", ".join(sorted(request.interfaces)) or "all interfaces"
+        access_level = (
+            "Pseudonymous network identity tokens (raw addresses are not disclosed)"
+            if request.permission == NETWORK_IDENTITY_TOKEN_READ_PERMISSION
+            else "Raw IP/MAC address disclosure"
+        )
         message = (
             "NativeRelay requires Windows account verification before granting "
             "network identity access.\n\n"
@@ -272,6 +292,7 @@ class WindowsSecureCredentialPresenter:
             f"SHA-256: {identity.executable_sha256}\n"
             f"Process: PID {identity.pid} ({identity.process_instance})\n"
             f"User/session: {identity.user_id}\n"
+            f"Access level: {access_level}\n"
             f"Permission: {request.permission}\n"
             f"Data: {kinds}\nInterfaces: {interfaces}\n"
             f"Duration: {request.ttl_seconds} seconds\n"
