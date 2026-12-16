@@ -18,6 +18,7 @@ fi
 mkdir -p "$UNIT_DIR"
 install -m 0644 "$ROOT/packaging/systemd/user/nativerelay-broker.service" "$UNIT_DIR/nativerelay-broker.service"
 sudo install -m 0644 "$ROOT/packaging/polkit/org.nativerelay.network-identity.read.policy" "$POLICY_DIR/org.nativerelay.network-identity.read.policy"
+sudo install -m 0644 "$ROOT/packaging/polkit/org.nativerelay.network-identity.token.read.policy" "$POLICY_DIR/org.nativerelay.network-identity.token.read.policy"
 systemctl --user daemon-reload
 systemctl --user enable --now nativerelay-broker.service
 echo "NativeRelay broker enabled for this user session."
