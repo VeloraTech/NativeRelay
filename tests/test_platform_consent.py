@@ -72,6 +72,26 @@ class PlatformConsentTests(unittest.TestCase):
 
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Polkit is Linux-only")
+    @patch("nativerelay.privacy.platform_consent.subprocess.run")
+    def test_polkit_preflight_requires_both_token_and_raw_policies(self, run):
+        from nativerelay.privacy.platform_consent import POLKIT_TOKEN_ACTION_ID
+        with tempfile.TemporaryDirectory() as root:
+            raw_path = os.path.join(root, "raw.policy")
+            token_path = os.path.join(root, "token.policy")
+            with open(raw_path, "w", encoding="utf-8") as handle:
+                handle.write(f"<action id='{POLKIT_ACTION_ID}'><allow_active>auth_self</allow_active></action>")
+            with open(token_path, "w", encoding="utf-8") as handle:
+                handle.write(f"<action id='{POLKIT_TOKEN_ACTION_ID}'><allow_active>auth_self</allow_active></action>")
+            presenter = PolkitConsentPresenter(
+                pkcheck_path="/usr/bin/pkcheck",
+                policy_path=raw_path,
+                token_policy_path=token_path,
+            )
+            run.return_value = Mock(returncode=0)
+            presenter.preflight()
+            self.assertEqual(run.call_count, 1)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Polkit is Linux-only")
     def test_polkit_preflight_requires_installed_policy(self):
         from nativerelay.privacy.platform_consent import PlatformConsentUnavailable
         with tempfile.TemporaryDirectory() as root:
