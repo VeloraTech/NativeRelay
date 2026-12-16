@@ -7,11 +7,13 @@ from unittest.mock import patch, Mock
 
 from nativerelay.privacy.platform_consent import (
     POLKIT_ACTION_ID,
+    POLKIT_TOKEN_ACTION_ID,
     PolkitConsentPresenter,
     WindowsSecureCredentialPresenter,
     create_platform_consent_presenter,
 )
 from nativerelay.privacy.grants import ConsumerIdentity, NetworkIdentityRequest
+from nativerelay.privacy.network_identity import NETWORK_IDENTITY_TOKEN_READ_PERMISSION
 
 
 IDENTITY = ConsumerIdentity(
@@ -40,6 +42,22 @@ class PlatformConsentTests(unittest.TestCase):
         self.assertIn("interfaces=wlan0", args[0])
         self.assertEqual(kwargs["stdin"], -3)  # DEVNULL
         self.assertEqual(kwargs["timeout"], 120)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Polkit is Linux-only")
+    @patch("nativerelay.privacy.platform_consent.subprocess.run")
+    def test_token_permission_uses_distinct_polkit_action(self, run):
+        run.return_value = Mock(returncode=0)
+        presenter = object.__new__(PolkitConsentPresenter)
+        presenter.timeout_seconds = 120
+        presenter.pkcheck_path = "/usr/bin/pkcheck"
+        token_request = NetworkIdentityRequest(
+            permission=NETWORK_IDENTITY_TOKEN_READ_PERMISSION,
+            kinds=frozenset({"ip"}),
+        )
+        self.assertTrue(presenter.present(IDENTITY, token_request))
+        args = run.call_args.args[0]
+        self.assertIn(POLKIT_TOKEN_ACTION_ID, args)
+        self.assertNotIn(POLKIT_ACTION_ID, args)
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Polkit is Linux-only")
     @patch("nativerelay.privacy.platform_consent.subprocess.run")
