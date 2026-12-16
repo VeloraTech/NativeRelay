@@ -7,11 +7,13 @@ from unittest.mock import patch, Mock
 
 from nativerelay.privacy.platform_consent import (
     POLKIT_ACTION_ID,
+    POLKIT_TOKEN_ACTION_ID,
     PolkitConsentPresenter,
     WindowsSecureCredentialPresenter,
     create_platform_consent_presenter,
 )
 from nativerelay.privacy.grants import ConsumerIdentity, NetworkIdentityRequest
+from nativerelay.privacy.network_identity import NETWORK_IDENTITY_TOKEN_READ_PERMISSION
 
 
 IDENTITY = ConsumerIdentity(
@@ -43,6 +45,22 @@ class PlatformConsentTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Polkit is Linux-only")
     @patch("nativerelay.privacy.platform_consent.subprocess.run")
+    def test_token_permission_uses_distinct_polkit_action(self, run):
+        run.return_value = Mock(returncode=0)
+        presenter = object.__new__(PolkitConsentPresenter)
+        presenter.timeout_seconds = 120
+        presenter.pkcheck_path = "/usr/bin/pkcheck"
+        token_request = NetworkIdentityRequest(
+            permission=NETWORK_IDENTITY_TOKEN_READ_PERMISSION,
+            kinds=frozenset({"ip"}),
+        )
+        self.assertTrue(presenter.present(IDENTITY, token_request))
+        args = run.call_args.args[0]
+        self.assertIn(POLKIT_TOKEN_ACTION_ID, args)
+        self.assertNotIn(POLKIT_ACTION_ID, args)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Polkit is Linux-only")
+    @patch("nativerelay.privacy.platform_consent.subprocess.run")
     def test_polkit_denial_and_timeout_fail_closed(self, run):
         presenter = object.__new__(PolkitConsentPresenter)
         presenter.timeout_seconds = 120
@@ -52,6 +70,26 @@ class PlatformConsentTests(unittest.TestCase):
         run.side_effect = __import__("subprocess").TimeoutExpired("pkcheck", 120)
         self.assertFalse(presenter.present(IDENTITY, REQUEST))
 
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Polkit is Linux-only")
+    @patch("nativerelay.privacy.platform_consent.subprocess.run")
+    def test_polkit_preflight_requires_both_token_and_raw_policies(self, run):
+        from nativerelay.privacy.platform_consent import POLKIT_TOKEN_ACTION_ID
+        with tempfile.TemporaryDirectory() as root:
+            raw_path = os.path.join(root, "raw.policy")
+            token_path = os.path.join(root, "token.policy")
+            with open(raw_path, "w", encoding="utf-8") as handle:
+                handle.write(f"<action id='{POLKIT_ACTION_ID}'><allow_active>auth_self</allow_active></action>")
+            with open(token_path, "w", encoding="utf-8") as handle:
+                handle.write(f"<action id='{POLKIT_TOKEN_ACTION_ID}'><allow_active>auth_self</allow_active></action>")
+            presenter = PolkitConsentPresenter(
+                pkcheck_path="/usr/bin/pkcheck",
+                policy_path=raw_path,
+                token_policy_path=token_path,
+            )
+            run.return_value = Mock(returncode=0)
+            presenter.preflight()
+            self.assertEqual(run.call_count, 1)
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Polkit is Linux-only")
     def test_polkit_preflight_requires_installed_policy(self):
