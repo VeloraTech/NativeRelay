@@ -73,7 +73,8 @@ class PlatformConsentTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Polkit is Linux-only")
     @patch("nativerelay.privacy.platform_consent.subprocess.run")
-    def test_polkit_preflight_requires_both_token_and_raw_policies(self, run):
+    @patch("nativerelay.privacy.platform_consent.shutil.which", return_value="/usr/bin/loginctl")
+    def test_polkit_preflight_requires_both_token_and_raw_policies(self, _which, run):
         from nativerelay.privacy.platform_consent import POLKIT_TOKEN_ACTION_ID
         with tempfile.TemporaryDirectory() as root:
             raw_path = os.path.join(root, "raw.policy")
@@ -87,9 +88,13 @@ class PlatformConsentTests(unittest.TestCase):
                 policy_path=raw_path,
                 token_policy_path=token_path,
             )
-            run.return_value = Mock(returncode=0)
+            run.side_effect = [
+                Mock(returncode=0, stdout="1 1000 user seat0"),
+                Mock(returncode=0, stdout=str(os.getuid()) + "\nyes\nactive\n"),
+                Mock(returncode=0, stdout=""),
+            ]
             presenter.preflight()
-            self.assertEqual(run.call_count, 1)
+            self.assertEqual(run.call_count, 3)
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Polkit is Linux-only")
     def test_polkit_preflight_requires_installed_policy(self):

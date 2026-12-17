@@ -1,6 +1,8 @@
 [Unit]
 Description=NativeRelay network identity privacy broker
 Documentation=https://github.com/VeloraTech/NativeRelay
+StartLimitIntervalSec=60
+StartLimitBurst=5
 After=graphical-session.target dbus.service
 Wants=graphical-session.target
 
@@ -9,8 +11,6 @@ Type=simple
 ExecStart=%h/.local/share/nativerelay/venv/bin/nativerelay-broker
 Restart=on-failure
 RestartSec=3
-StartLimitIntervalSec=60
-StartLimitBurst=5
 RuntimeDirectory=nativerelay
 RuntimeDirectoryMode=0700
 UMask=0077

@@ -13,3 +13,4 @@ dependencies = []
 [project.scripts]
 nativerelay = "nativerelay.cli:main"
 nativerelay-broker = "nativerelay.privacy.broker_host:main"
+nativerelay-privacy = "nativerelay.privacy.runtime_cli:main"
