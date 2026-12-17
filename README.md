@@ -95,6 +95,17 @@ The event contract does not require consumers to import a platform collector at 
 - [Roadmap](ROADMAP.md)
 - [Design principles](docs/design-principles.md)
 
+## Network identity privacy verification
+
+The Windows interactive broker path has now been manually verified on a native Windows session using the end-to-end smoke test:
+
+- **Token mode: passed** — `python scripts\\network_identity_smoke.py --mode token`. The broker returned pseudonymous `nrid:v1:` identifiers. These are NativeRelay tokens, not literal IP or MAC addresses.
+- **Raw mode: passed** — `python scripts\\network_identity_smoke.py --mode raw`. The separate raw-disclosure authorization path succeeded, and raw values were returned only after the distinct OS authorization was approved.
+
+This confirms both Windows authorization paths end to end: `network.identity.token.read` and the separately authorized `network.identity.read`. The token path does not imply or grant raw access. The raw smoke test can display sensitive IP/MAC values locally; those values are deliberately not recorded in this documentation.
+
+**Platform verification status:** Windows interactive token and raw paths verified. Linux automated coverage exists, but interactive desktop verification remains pending; WSL2 was not accepted as a substitute because the tested environment had no active logind session or registered Polkit agent. macOS broker support remains unimplemented.
+
 ## Hardware API verification
 
 The hardware API is implemented for Windows and Linux, with a macOS adapter
