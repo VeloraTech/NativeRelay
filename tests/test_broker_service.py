@@ -2,7 +2,7 @@
 import json
 import unittest
 
-from nativerelay.privacy.broker_service import process_request
+from nativerelay.privacy.broker_service import _consumer_namespace, process_request
 from nativerelay.privacy.grants import ConsumerIdentity
 from nativerelay.privacy.network_identity import NETWORK_IDENTITY_TOKEN_READ_PERMISSION
 
@@ -70,6 +70,20 @@ def read_request(grant_id, *, operation="read_identity", kinds=("ip", "mac"), in
 
 
 class BrokerCollectionBoundaryTests(unittest.TestCase):
+    def test_windows_sid_session_identity_fits_vault_namespace_limit(self):
+        windows_identity = ConsumerIdentity(
+            consumer_id="sha256:" + "a" * 64,
+            pid=123,
+            user_id="sid:S-1-5-21-" + "1234567890-" * 3 + "1001/session:1",
+            executable=r"C:\\Python311\\python.exe",
+            executable_sha256="b" * 64,
+            process_instance="pid:123/created:133000000000000000",
+        )
+        namespace = _consumer_namespace(windows_identity)
+        self.assertLessEqual(len(namespace), 200)
+        self.assertTrue(namespace.startswith("consumer:v1:"))
+        self.assertEqual(namespace, _consumer_namespace(windows_identity))
+
     def setUp(self):
         self.provider = IdentityProvider()
         self.presenter = Consent()
@@ -122,7 +136,7 @@ class BrokerCollectionBoundaryTests(unittest.TestCase):
 
     def test_token_key_rotation_changes_subsequent_tokens(self):
         first = self.read(self.issue(permission=NETWORK_IDENTITY_TOKEN_READ_PERMISSION), operation="read_identity_tokens")["identity_tokens"]
-        namespace = "consumer|sha256:" + "a" * 64 + "|user|uid:1000|executable-sha256|" + "a" * 64
+        namespace = _consumer_namespace(IDENTITY)
         from nativerelay.privacy.network_identity import NetworkIdentityVault
         NetworkIdentityVault(self.secrets).rotate(namespace)
         second = self.read(self.issue(permission=NETWORK_IDENTITY_TOKEN_READ_PERMISSION), operation="read_identity_tokens")["identity_tokens"]
