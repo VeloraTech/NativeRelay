@@ -53,6 +53,38 @@ class PolkitConsentPresenter:
                 raise PlatformConsentUnavailable("NativeRelay token and raw Polkit policies must both be installed") from exc
             if action_id not in policy or "<allow_active>auth_self</allow_active>" not in policy:
                 raise PlatformConsentUnavailable("NativeRelay Polkit policy is invalid or too permissive")
+        # pkcheck can exist and polkitd can be healthy while there is no
+        # interactive logind session capable of receiving an auth_self prompt.
+        # Refuse broker startup in that state instead of presenting a misleading
+        # "consent denied" result later in the request lifecycle.
+        loginctl = shutil.which("loginctl")
+        if not loginctl:
+            raise PlatformConsentUnavailable("systemd-logind is required for interactive Polkit consent")
+        sessions = subprocess.run(
+            [loginctl, "list-sessions", "--no-legend"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, timeout=5, check=False, env={"PATH": "/usr/bin:/bin", "LANG": "C"},
+        )
+        active_session = False
+        if sessions.returncode == 0:
+            for line in sessions.stdout.splitlines():
+                fields = line.split()
+                if not fields:
+                    continue
+                details = subprocess.run(
+                    [loginctl, "show-session", fields[0], "-p", "User", "-p", "Active", "-p", "State", "--value"],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                    text=True, timeout=5, check=False, env={"PATH": "/usr/bin:/bin", "LANG": "C"},
+                )
+                values = details.stdout.splitlines()
+                if details.returncode == 0 and len(values) >= 3:
+                    if values[0] == str(os.getuid()) and values[1] == "yes" and values[2] == "active":
+                        active_session = True
+                        break
+        if not active_session:
+            raise PlatformConsentUnavailable(
+                "no active logind desktop session is available for Polkit auth_self consent"
+            )
         result = subprocess.run(
             [self.pkcheck_path, "--version"],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
