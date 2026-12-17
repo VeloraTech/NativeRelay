@@ -1,11 +1,14 @@
 """Shared authorization-to-collection pipeline for both native IPC transports."""
 from __future__ import annotations
 import hashlib
+import logging
 from .broker_protocol import (NetworkIdentityReadRequest, NetworkIdentityTokenReadRequest, NetworkIdentityRevokeRequest, NetworkIdentityTokenRotationRequest, decode_request, encode_identity_response, encode_identity_token_response, encode_response)
 from .consent import TrustedLocalConsentBroker
 from .grants import GrantManager, NetworkIdentityRequest
 from .network_identity import (NETWORK_IDENTITY_READ_PERMISSION, NETWORK_IDENTITY_TOKEN_READ_PERMISSION, NetworkIdentityVault)
 from .native_network_identity import _collect_network_identity
+
+logger = logging.getLogger(__name__)
 
 def _consumer_namespace(identity) -> str:
     """Stable namespace from OS-authenticated identity, excluding ephemeral PID data."""
@@ -63,5 +66,12 @@ def process_request(payload: bytes, *, identity_provider, presenter, state_store
                 item["mac"] = vault.pseudonymize(namespace, "mac", record["mac"]).token
             token_records.append(item)
         return encode_identity_token_response(token_records)
-    except Exception:
-        return encode_response(granted=False, reason="identity_tokenization_failed")
+    except Exception as exc:
+        # The traceback contains source locations and exception types, but no
+        # local-variable dump or collected IP/MAC values. Keep the IPC reason
+        # machine-readable and never expose the exception message to the client.
+        logger.exception("Network identity tokenization failed (%s)", type(exc).__name__)
+        return encode_response(
+            granted=False,
+            reason=f"identity_tokenization_failed:{type(exc).__name__}",
+        )
