@@ -46,6 +46,7 @@ class BrokerHostTests(unittest.TestCase):
             with ZipFile(root + "/" + wheel_name) as wheel:
                 entrypoints = wheel.read("nativerelay-0.4.0.dist-info/entry_points.txt")
         self.assertIn(b"nativerelay-broker = nativerelay.privacy.broker_host:main", entrypoints)
+        self.assertIn(b"nativerelay-privacy = nativerelay.privacy.runtime_cli:main", entrypoints)
 
     def test_windows_host_owns_presenter_and_protected_state_store(self):
         presenter = FakePresenter()
