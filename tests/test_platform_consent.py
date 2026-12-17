@@ -73,7 +73,8 @@ class PlatformConsentTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Polkit is Linux-only")
     @patch("nativerelay.privacy.platform_consent.subprocess.run")
-    def test_polkit_preflight_requires_both_token_and_raw_policies(self, run):
+    @patch("nativerelay.privacy.platform_consent.shutil.which", return_value="/usr/bin/loginctl")
+    def test_polkit_preflight_requires_both_token_and_raw_policies(self, _which, run):
         from nativerelay.privacy.platform_consent import POLKIT_TOKEN_ACTION_ID
         with tempfile.TemporaryDirectory() as root:
             raw_path = os.path.join(root, "raw.policy")
