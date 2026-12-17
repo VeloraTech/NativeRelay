@@ -1,6 +1,6 @@
 # Network Identity and Privacy
 
-Status: the Linux and Windows broker paths now have OS-authenticated consent adapters, per-user lifecycle installers, a grant-bound raw identity read operation, and native interface collectors. These paths are implemented in source and covered by automated tests. Real desktop authentication and hardware/network-specific behavior still require interactive validation on both operating systems. macOS is not supported by this broker.
+Status: the Linux and Windows broker paths have OS-authenticated consent adapters, per-user lifecycle installers, a grant-bound raw identity read operation, and native interface collectors. Automated tests cover both platforms. **Windows token and raw-disclosure flows have also passed interactive end-to-end smoke tests on a native Windows session. Linux interactive desktop validation remains pending.** macOS is not supported by this broker.
 
 ## Permission boundary
 
@@ -81,7 +81,9 @@ python scripts/network_identity_smoke.py
 
 In the default `--mode both`, the test should display two distinct native OS authentication requests in sequence: first for pseudonymous tokens, then for raw IP/MAC disclosure. Approve both to validate both paths. Deny or cancel the first and confirm the raw request is never attempted; deny or cancel the second and confirm no raw values are returned. Each read uses a one-time grant. Also test a specific interface with `--interfaces wlan0` (Linux) or the exact Windows adapter friendly name.
 
-A CI pass does not substitute for these desktop tests. In particular, Linux requires a running Polkit agent and a kernel supporting `SO_PEERPIDFD`; Windows requires the secure-desktop credential prompt, DPAPI and named-pipe tests to run in an actual interactive user session.
+A CI pass does not substitute for desktop tests. **Windows interactive verification (completed):** the maintainer ran `python scripts/network_identity_smoke.py --mode token` and `python scripts/network_identity_smoke.py --mode raw` on native Windows; both succeeded. The token test returned `nrid:v1:` pseudonyms, and the raw test succeeded only after the separate OS authorization was approved. No raw addresses are recorded here.
+
+**Linux interactive verification (pending):** Linux requires a real active logind desktop session, a registered Polkit authentication agent, and a kernel supporting `SO_PEERPIDFD`. A tested WSL2 session had no active logind session and no registered Polkit agent, so it correctly refused to start the broker; this is an environment limitation, not a reason to weaken the authorization policy. Windows requires the secure-desktop credential prompt, DPAPI and named-pipe tests to run in an actual interactive user session.
 
 ## Storage and pseudonyms
 
