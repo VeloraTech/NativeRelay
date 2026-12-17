@@ -1,5 +1,6 @@
 """Shared authorization-to-collection pipeline for both native IPC transports."""
 from __future__ import annotations
+import hashlib
 from .broker_protocol import (NetworkIdentityReadRequest, NetworkIdentityTokenReadRequest, NetworkIdentityRevokeRequest, NetworkIdentityTokenRotationRequest, decode_request, encode_identity_response, encode_identity_token_response, encode_response)
 from .consent import TrustedLocalConsentBroker
 from .grants import GrantManager, NetworkIdentityRequest
@@ -8,7 +9,12 @@ from .native_network_identity import _collect_network_identity
 
 def _consumer_namespace(identity) -> str:
     """Stable namespace from OS-authenticated identity, excluding ephemeral PID data."""
-    return "|".join(("consumer", identity.consumer_id, "user", identity.user_id, "executable-sha256", identity.executable_sha256.lower()))
+    # Windows SIDs plus session IDs can push the readable identity tuple over
+    # NetworkIdentityVault's 200-character namespace limit. Hash the complete
+    # OS-authenticated tuple into a fixed-size, versioned namespace instead.
+    material = "\0".join((identity.consumer_id, identity.user_id, identity.executable_sha256.lower()))
+    digest = hashlib.sha256(material.encode("utf-8")).hexdigest()
+    return "consumer:v1:" + digest
 
 def process_request(payload: bytes, *, identity_provider, presenter, state_store, secret_store=None, collector=_collect_network_identity) -> bytes:
     """Process one request; collection follows OS-bound authorization only."""
