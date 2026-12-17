@@ -21,3 +21,10 @@ Windows secure-desktop credential prompt. Raw network-interface collection is
 internal to the broker and can return values only after grant authorization,
 identity binding, scope validation and durable one-time-use accounting. See
 [Network Identity and Privacy](network-identity-privacy.md).
+
+
+## Network identity platform verification
+
+The Windows interactive broker has been exercised successfully on a native Windows session in both modes. Token mode returned pseudonymous `nrid:v1:` identifiers; these are tokens, not raw IP/MAC addresses. The separate raw mode also completed successfully after its distinct Windows OS authorization was approved. Raw values are not included in logs or this documentation.
+
+Linux desktop authentication remains pending real-session validation. A WSL2 environment without an active logind session and registered Polkit agent is not a valid substitute for that test. macOS broker support is not yet implemented.
