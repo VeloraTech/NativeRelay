@@ -1,11 +1,13 @@
 """Tests for fail-closed Linux privacy runtime orchestration."""
 import unittest
+import sys
 from unittest.mock import patch, Mock
 
 from nativerelay.privacy import runtime_cli
 
 
 class LinuxPrivacyRuntimeTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux logind is Linux-only")
     @patch("nativerelay.privacy.runtime_cli._run")
     @patch("nativerelay.privacy.runtime_cli.shutil.which", return_value="/usr/bin/loginctl")
     def test_no_logind_sessions_is_reported_as_unavailable(self, _which, run):
@@ -24,6 +26,7 @@ class LinuxPrivacyRuntimeTests(unittest.TestCase):
         self.assertEqual(runtime_cli.start_runtime(), runtime_cli.EXIT_UNAVAILABLE)
         run.assert_not_called()
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux logind is Linux-only")
     @patch("nativerelay.privacy.runtime_cli._run")
     @patch("nativerelay.privacy.runtime_cli.shutil.which", return_value="/usr/bin/loginctl")
     def test_active_session_must_belong_to_current_user(self, _which, run):
