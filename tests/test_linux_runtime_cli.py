@@ -19,8 +19,10 @@ class LinuxPrivacyRuntimeTests(unittest.TestCase):
     @patch("nativerelay.privacy.runtime_cli._run")
     @patch("nativerelay.privacy.runtime_cli._checks")
     @patch("nativerelay.privacy.runtime_cli._print_checks", return_value=False)
+    @patch("nativerelay.privacy.runtime_cli._activate_dbus_service")
+    @patch("nativerelay.privacy.runtime_cli._start_agent_if_possible")
     def test_start_does_not_start_broker_when_prerequisites_are_missing(
-        self, _print_checks, checks, run
+        self, _start_agent, _activate_dbus, _print_checks, checks, run
     ):
         checks.return_value = [{"name": "logind_session", "ok": False, "detail": "missing"}]
         self.assertEqual(runtime_cli.start_runtime(), runtime_cli.EXIT_UNAVAILABLE)
