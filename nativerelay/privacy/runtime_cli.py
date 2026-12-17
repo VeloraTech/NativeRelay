@@ -96,6 +96,41 @@ def _check_runtime_dir() -> tuple[bool, str]:
         return False, "XDG_RUNTIME_DIR does not exist or cannot be inspected"
 
 
+def _activate_dbus_service(bus: str, name: str, object_path: str) -> None:
+    """Trigger D-Bus activation without accessing service data."""
+    busctl = shutil.which("busctl")
+    if not busctl:
+        return
+    _run([busctl, "--" + bus, "call", name, object_path,
+          "org.freedesktop.DBus.Peer", "Ping"], timeout=5)
+
+
+def _start_agent_if_possible() -> None:
+    """Start an installed Polkit agent only inside an existing GUI logind session."""
+    session_ok, _ = _active_logind_session()
+    if not session_ok or not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return
+    present, _ = _agent_process()
+    if present:
+        return
+    for name in AGENT_NAMES:
+        executable = shutil.which(name)
+        if not executable:
+            continue
+        try:
+            subprocess.Popen([executable], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True, env=os.environ.copy())
+        except OSError:
+            continue
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            present, _ = _agent_process()
+            if present:
+                return
+            time.sleep(0.1)
+        return
+
 def _checks() -> list[dict[str, object]]:
     runtime_ok, runtime_detail = _check_runtime_dir()
     session_ok, session_detail = _active_logind_session()
@@ -153,6 +188,11 @@ def _wait_for_broker(timeout: float = 8.0) -> bool:
 
 
 def start_runtime() -> int:
+    # D-Bus activation starts installed services when the session bus permits it.
+    # These calls never read vault data or approve an authorization request.
+    _activate_dbus_service("user", "org.freedesktop.secrets", "/org/freedesktop/secrets")
+    _activate_dbus_service("system", "org.freedesktop.PolicyKit1", "/org/freedesktop/PolicyKit1")
+    _start_agent_if_possible()
     checks = _checks()
     if not _print_checks(checks):
         print("\nNot starting the broker: required OS authorization prerequisites are missing.", file=sys.stderr)
