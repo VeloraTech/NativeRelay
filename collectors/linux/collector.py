@@ -20,10 +20,10 @@ Fanotify modes (tried in order):
 5. "dir-only" - FAN_CLASS_NOTIF + FAN_MARK_ONLYDIR on scope directory
    - Single directory only (non-recursive), OPEN/MODIFY only
    - Works without FAN_REPORT_FID, minimal privileges
-   - NOTE: In container sandboxes (e.g., GitHub Actions), kernel may not deliver
-     events for directory modifications even when setup succeeds. This is an
-     environment limitation, not a collector bug. Full verification requires
-     a non-containerized Linux host with CAP_SYS_ADMIN.
+   - NOTE: In container sandboxes (e.g., GitHub Actions), the kernel may not
+     deliver events for the marked directory even when setup succeeds. This is
+     an environment limitation, not proof of collector event delivery. Full
+     verification requires a suitable non-containerized Linux host.
 """
 from __future__ import annotations
 import ctypes
