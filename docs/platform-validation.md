@@ -66,6 +66,15 @@ python scripts\network_identity_smoke.py --mode raw
 
 Confirm that token mode returns only `nrid:v1:` pseudonyms and does not request raw disclosure. Confirm that raw mode requires its separate Windows OS credential authorization. Do not paste raw IP or MAC values into issue reports or documentation.
 
+## v0.4.1 release record
+
+Release scope: patch release containing the NetworkIdentityVault token-first consumer API, separate raw-disclosure authorization, Linux broker/runtime integration, Windows namespace hardening and diagnostics, and the WSL-compatible platform smoke suite and its documentation. No runtime dependency was added.
+
+- PR #39 merged to `main`: `075f538b4a3c6dfe0be84ce053666545b1653de3`.
+- Windows interactive token and raw smoke tests: passed on the maintainer's native Windows session.
+- Linux unit, smoke, and privileged integration evidence: see the Linux CI and WSL2 sections above; fanotify event delivery and interactive Polkit remain unverified in the tested environments.
+- Release CI and PyPI publication: pending the v0.4.1 tag workflow.
+
 ## Release gate
 
 Do not describe Linux fanotify or Linux interactive Polkit authorization as fully verified until they pass on a real supported Linux desktop host. Windows native token/raw smoke verification is complete for the PR #39 revision; rerun it if the Windows broker or smoke-test implementation changes after this validation.
