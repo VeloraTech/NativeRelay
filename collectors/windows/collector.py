@@ -160,7 +160,8 @@ class WindowsCollector(Collector):
     def __init__(self, scope: str, *, include_command: bool = False,
                  include_paths: list[str] | None = None,
                  exclude_paths: list[str] | None = None,
-                 recursive: bool = True):
+                 recursive: bool = True,
+                 elevation_policy: str = "never"):
         if platform.system() != "Windows":
             raise OSError("WindowsCollector is available only on Windows")
         self.scope = Path(scope).resolve(strict=True)
@@ -169,6 +170,9 @@ class WindowsCollector(Collector):
         self.include_command = include_command
         self.include_paths = include_paths or []
         self.exclude_paths = exclude_paths or []
+        if elevation_policy not in ("prompt", "never"):
+            raise ValueError("elevation_policy must be 'prompt' or 'never'")
+        self.elevation_policy = elevation_policy
         self.recursive = recursive
         self._path_filter = _PathFilter(self.scope, self.include_paths, self.exclude_paths)
         self._stream: EventStream | None = None
@@ -176,6 +180,9 @@ class WindowsCollector(Collector):
         self._lock = threading.RLock()
         self._sequence = 0
         self._process = None
+        self._elevated_watcher = None
+        self._elevated_startup_failed = False
+        self._elevated_active = False
         self._process_startup_ready = None
         self._process_startup_aborted = False
         self._process_mode = None
@@ -226,6 +233,7 @@ class WindowsCollector(Collector):
             "loss_generation": stream.loss_generation if stream is not None else self._last_loss_generation,
             "recursive": self.recursive,
             "process_mode": self._process_mode,
+            "elevation_policy": self.elevation_policy,
         }
 
     def start(self, stream: EventStream) -> None:
@@ -237,6 +245,9 @@ class WindowsCollector(Collector):
         self._last_loss_generation = 0
         self._sequence = 0
         self._process_startup_aborted = False
+        self._elevated_startup_failed = False
+        self._elevated_active = False
+        self._elevated_watcher = None
         self._process_mode = None
         self.health = {"process": "not_started", "filesystem": "not_started",
                        "dropped": 0, "errors": []}
@@ -250,6 +261,10 @@ class WindowsCollector(Collector):
         self._stop.set()
         if self._process is not None and self._process.poll() is None:
             self._process.terminate()
+        if self._elevated_watcher is not None:
+            self._elevated_watcher.stop()
+            self._elevated_watcher = None
+            self._elevated_active = False
         self._cancel_directory_io()
         for thread in self._threads:
             thread.join(timeout=5)
@@ -343,6 +358,10 @@ class WindowsCollector(Collector):
             elif self.health["process"] != CollectorStatus.PERMISSION_DENIED.value:
                 self.health["errors"].append(message)
             self._stop_process()
+            if (self.elevation_policy == "prompt"
+                    and self.health["process"] == CollectorStatus.PERMISSION_DENIED.value
+                    and self._start_elevated_process_source()):
+                return
             self._start_snapshot_process_source()
             return
         self.health["process"] = CollectorStatus.AVAILABLE.value
@@ -352,6 +371,123 @@ class WindowsCollector(Collector):
             CollectorStatus.AVAILABLE,
             "Windows WMI process start/stop trace subscription is active",
         )
+
+    def _start_elevated_process_source(self):
+        """Retry WMI tracing in a narrowly scoped UAC-elevated helper."""
+        try:
+            from .elevation import ElevatedWmiWatcher
+            watcher = ElevatedWmiWatcher.launch(self.include_command)
+        except (OSError, AttributeError) as exc:
+            self.health["errors"].append(f"elevated WMI helper unavailable: {exc}")
+            return False
+        if watcher is None:
+            self.health["errors"].append(
+                "UAC elevation was cancelled or declined; using Toolhelp fallback"
+            )
+            return False
+
+        self._elevated_watcher = watcher
+        ready = threading.Event()
+        reader = threading.Thread(
+            target=self._read_elevated_process_events, args=(ready,),
+            daemon=True, name="nativerelay-elevated-wmi-process",
+        )
+        self._threads.append(reader)
+        reader.start()
+        deadline = time.monotonic() + 6
+        while not ready.wait(timeout=0.1):
+            if watcher.poll() or time.monotonic() >= deadline:
+                break
+        if not ready.is_set() or self._elevated_startup_failed:
+            watcher.stop()
+            self._elevated_watcher = None
+            reader.join(timeout=2)
+            self.health["errors"].append(
+                "elevated WMI subscription did not become ready; using Toolhelp fallback"
+            )
+            return False
+
+        self.health["process"] = CollectorStatus.AVAILABLE.value
+        self._process_mode = "wmi-trace-elevated"
+        self._elevated_active = True
+        self._set_status(
+            (EventType.PROCESS_STARTED, EventType.PROCESS_EXITED),
+            CollectorStatus.AVAILABLE,
+            "WMI process tracing is active in an isolated UAC-elevated helper",
+            attribution="elevated WMI process trace",
+        )
+        return True
+
+    def _read_elevated_process_events(self, ready):
+        watcher = self._elevated_watcher
+        if watcher is None:
+            ready.set()
+            return
+        while not self._stop.is_set() and not watcher.poll():
+            for record in watcher.read_records():
+                kind = record.get("kind")
+                if kind == "ready":
+                    ready.set()
+                elif kind == "error":
+                    was_active = self._elevated_active
+                    self._elevated_startup_failed = True
+                    self.health["errors"].append(
+                        f"elevated WMI: {record.get('message', 'subscription failed')}"
+                    )
+                    ready.set()
+                    if was_active and not self._stop.is_set():
+                        watcher.stop()
+                        self._elevated_watcher = None
+                        self._elevated_active = False
+                        self._failure("process", RuntimeError(
+                            "elevated WMI process-trace helper failed"
+                        ))
+                        self._start_snapshot_process_source()
+                    return
+                else:
+                    try:
+                        self._publish_process_record(record)
+                    except (KeyError, TypeError, ValueError) as exc:
+                        self.health["errors"].append(
+                            f"malformed elevated WMI process record: {exc}"
+                        )
+                        self._record_loss("wmi_malformed_record", None)
+            self._stop.wait(0.05)
+        for record in watcher.read_records():
+            kind = record.get("kind")
+            if kind == "ready":
+                ready.set()
+            elif kind == "error":
+                self._elevated_startup_failed = True
+                self.health["errors"].append(
+                    f"elevated WMI: {record.get('message', 'subscription failed')}"
+                )
+                ready.set()
+            else:
+                try:
+                    self._publish_process_record(record)
+                except (KeyError, TypeError, ValueError):
+                    self._record_loss("wmi_malformed_record", None)
+        if not ready.is_set():
+            self._elevated_startup_failed = True
+            self.health["errors"].append(
+                "elevated WMI helper exited before reporting readiness"
+            )
+            ready.set()
+        if not self._stop.is_set() and not self._elevated_startup_failed:
+            if not self._elevated_active:
+                self._elevated_startup_failed = True
+                self.health["errors"].append(
+                    "elevated WMI helper exited during startup"
+                )
+                return
+            self._failure("process", RuntimeError(
+                "elevated WMI process-trace helper exited unexpectedly"
+            ))
+            watcher.stop()
+            self._elevated_watcher = None
+            self._elevated_active = False
+            self._start_snapshot_process_source()
 
     def _read_process_events(self, ready):
         assert self._process is not None and self._process.stdout is not None
@@ -382,7 +518,8 @@ class WindowsCollector(Collector):
             message = line.strip()
             if message and not self._stop.is_set():
                 self.health["errors"].append(f"WMI: {message}")
-                if "access denied" in message.lower():
+                lowered = message.lower()
+                if "access denied" in lowered or "access is denied" in lowered:
                     self._failure("process", ctypes.WinError(ERROR_ACCESS_DENIED))
                     ready.set()
 

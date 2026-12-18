@@ -1,5 +1,6 @@
 import io
 import json
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path
@@ -77,6 +78,36 @@ class CliTests(unittest.TestCase):
         with patch("nativerelay.cli.LinuxCollector", factory):
             code = main_with_streams(["run", "--format", "json", "--scope", "/tmp/native-relay-test"], stdout, stderr)
         return code, stdout, stderr, made[0]
+
+    def test_windows_capabilities_prompts_by_default_and_supports_opt_out(self):
+        for extra, expected in (([], "prompt"), (["--no-elevation"], "never")):
+            with tempfile.TemporaryDirectory() as temp:
+                received = {}
+
+                def factory(scope, **kwargs):
+                    received.update(kwargs)
+                    return FakeCollector(scope)
+
+                with patch("nativerelay.cli.platform.system", return_value="Windows"), patch(
+                    "nativerelay.cli.sys.platform", "win32"
+                ), patch("nativerelay.cli._platform_collector", return_value=factory):
+                    self.assertEqual(main(["capabilities", "--scope", temp, *extra]), EXIT_OK)
+                self.assertEqual(received["elevation_policy"], expected)
+
+    def test_jsonl_cli_requires_explicit_elevation_opt_in(self):
+        for extra, expected in (([], "never"), (["--elevate-process-monitoring"], "prompt")):
+            with tempfile.TemporaryDirectory() as temp:
+                received = {}
+
+                def factory(scope, **kwargs):
+                    received.update(kwargs)
+                    return FakeCollector(scope)
+
+                with patch("nativerelay.cli.platform.system", return_value="Windows"), patch(
+                    "nativerelay.cli.sys.platform", "win32"
+                ), patch("nativerelay.cli._platform_collector", return_value=factory):
+                    main(["run", "--scope", temp, *extra])
+                self.assertEqual(received["elevation_policy"], expected)
 
     def test_global_version_flag_reports_package_version(self):
         for flag in ("--version", "-V"):
