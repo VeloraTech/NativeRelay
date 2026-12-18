@@ -224,7 +224,14 @@ class LinuxCollector(Collector):
                 if remaining <= 0:
                     raise TimeoutError("CN_PROC sent no subscription acknowledgement; process events may be disabled or this PID namespace may not be the kernel's initial namespace")
                 sock.settimeout(remaining)
-                packet = sock.recv(65536)
+                try:
+                    packet = sock.recv(65536)
+                except socket.timeout as exc:
+                    raise TimeoutError(
+                        "CN_PROC subscription acknowledgement timed out; the kernel did not confirm "
+                        "this subscriber. Process events are unavailable in this PID namespace/kernel "
+                        "configuration (root privileges do not necessarily bypass namespace restrictions)."
+                    ) from exc
                 try: self._parse_proc_packet(packet)
                 except (ValueError, struct.error, OSError) as exc:
                     self.health["errors"].append(f"malformed process event during startup: {exc}")
