@@ -44,3 +44,15 @@ Use the runtime `capabilities` command and inspect collector status; a quiet eve
 python -m nativerelay.cli capabilities --scope /workspace
 python -m nativerelay.cli observe --scope /workspace --json
 ```
+
+### WSL-compatible host smoke checks
+
+The repository includes a non-destructive smoke suite for Linux facilities that can be exercised from WSL2 without a desktop login session:
+
+```sh
+python scripts/linux_platform_smoke.py
+```
+
+It verifies kernel-derived Unix-socket peer identity (including pidfd pinning), Linux network-interface/IP/MAC enumeration and interface scoping, local TCP/UDP networking, and private broker socket permissions. It validates network identifiers in memory and deliberately does not print them.
+
+The suite also starts the Linux event collector and reports the live CN_PROC and fanotify capability states. A permission or namespace restriction is reported as `BLOCKED`, not silently treated as success. A `PASS` for the smoke suite does not replace the separate interactive Polkit/logind authorization test, nor does it prove that process or filesystem event sources are available in every Linux environment.
