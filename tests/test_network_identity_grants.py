@@ -9,6 +9,10 @@ from nativerelay.privacy.grants import (
     GrantManager,
     NetworkIdentityRequest,
 )
+from nativerelay.privacy.network_identity import (
+    NETWORK_IDENTITY_READ_PERMISSION,
+    NETWORK_IDENTITY_TOKEN_READ_PERMISSION,
+)
 
 
 IDENTITY = ConsumerIdentity(
@@ -95,6 +99,35 @@ class GrantManagerTests(unittest.TestCase):
         self.assertFalse(self.manager.authorize(
             grant, permission="network.identity.read", kind="ip", interface="eth0"
         ))
+
+    def test_token_grant_never_authorizes_raw_disclosure(self):
+        request = NetworkIdentityRequest(
+            permission=NETWORK_IDENTITY_TOKEN_READ_PERMISSION,
+            kinds=frozenset({"ip", "mac"}),
+            interfaces=frozenset({"wlan0"}),
+            ttl_seconds=30,
+        )
+        manager = GrantManager(
+            broker=Broker(request=request),
+            identity_provider=self.identity,
+            clock=lambda: self.now,
+        )
+        grant = manager.request_grant(request)
+
+        self.assertIsNotNone(grant)
+        self.assertTrue(manager.authorize_collection(
+            grant,
+            permission=NETWORK_IDENTITY_TOKEN_READ_PERMISSION,
+            kinds=frozenset({"ip", "mac"}),
+            interfaces=frozenset({"wlan0"}),
+        ))
+        self.assertFalse(manager.authorize_collection(
+            grant,
+            permission=NETWORK_IDENTITY_READ_PERMISSION,
+            kinds=frozenset({"ip", "mac"}),
+            interfaces=frozenset({"wlan0"}),
+        ))
+        self.assertEqual(manager.audit_records()[-1].reason, "permission_mismatch")
 
     def test_wrong_process_identity_is_denied(self):
         grant = self.manager.request_grant(self.request)
