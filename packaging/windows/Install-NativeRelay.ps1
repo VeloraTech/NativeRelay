@@ -1,8 +1,8 @@
-$ErrorActionPreference = "Stop"
-
 param(
     [switch]$Uninstall
 )
+
+$ErrorActionPreference = "Stop"
 
 function Get-PythonCommand {
     $launcher = Get-Command "py.exe" -ErrorAction SilentlyContinue
