@@ -78,9 +78,28 @@ class CliTests(unittest.TestCase):
             code = main_with_streams(["run", "--format", "json", "--scope", "/tmp/native-relay-test"], stdout, stderr)
         return code, stdout, stderr, made[0]
 
+    def test_global_version_flag_reports_package_version(self):
+        for flag in ("--version", "-V"):
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with patch("sys.stdout", stdout), patch("sys.stderr", stderr):
+                with self.assertRaises(SystemExit) as raised:
+                    main([flag])
+            self.assertEqual(raised.exception.code, 0)
+            self.assertEqual(stdout.getvalue().strip(), "nativerelay 0.5.0")
+            self.assertEqual(stderr.getvalue(), "")
+
+    def test_version_flag_is_available_before_subcommands(self):
+        stdout = io.StringIO()
+        with patch("sys.stdout", stdout), self.assertRaises(SystemExit) as raised:
+            main(["--version", "hardware"])
+        self.assertEqual(raised.exception.code, 0)
+        self.assertEqual(stdout.getvalue().strip(), "nativerelay 0.5.0")
+
     def test_console_script_is_declared_for_installed_package(self):
         project = tomllib.loads(Path("pyproject.toml").read_text())
         self.assertEqual(project["project"]["scripts"]["nativerelay"], "nativerelay.cli:main")
+        from nativerelay import __version__
+        self.assertEqual(project["project"]["version"], __version__)
 
     def test_jsonl_preserves_event_fields_and_keeps_diagnostics_on_stderr(self):
         stdout, stderr = io.StringIO(), io.StringIO()

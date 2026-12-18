@@ -1,3 +1,4 @@
+import ctypes
 import os
 import platform
 import struct
@@ -180,6 +181,58 @@ class WindowsNativeHardwareApiTests(unittest.TestCase):
         for gpu in gpus:
             self.assertTrue(gpu.model)
             self.assertIsNotNone(gpu.availability)
+
+    def test_gpu_enumeration_deduplicates_same_pnp_adapter_but_keeps_distinct_devices(self):
+        from nativerelay.hardware.platform import windows
+
+        rows = [
+            ("Intel(R) HD Graphics Family", r"PCI\\VEN_8086&DEV_0A16&SUBSYS_00000000&REV_0B"),
+            ("Intel(R) HD Graphics Family", r"PCI\\VEN_8086&DEV_0A16&SUBSYS_00000000&REV_0B"),
+            ("Intel(R) HD Graphics Family", r"PCI\\VEN_8086&DEV_0A17&SUBSYS_00000000&REV_0B"),
+        ]
+
+        def enumerate_devices(_device, index, display_ptr, _flags):
+            if index >= len(rows):
+                return 0
+            display = ctypes.cast(
+                display_ptr, ctypes.POINTER(windows._DISPLAY_DEVICEW)
+            ).contents
+            display.DeviceString = rows[index][0]
+            display.DeviceID = rows[index][1]
+            return 1
+
+        with patch.object(
+            windows.user32, "EnumDisplayDevicesW", side_effect=enumerate_devices
+        ):
+            gpus = self.adapter._collect_gpus()
+
+        self.assertEqual(len(gpus), 2)
+        self.assertEqual([gpu.model for gpu in gpus], [rows[0][0], rows[2][0]])
+
+    def test_gpu_enumeration_uses_model_fallback_when_pnp_id_is_missing(self):
+        from nativerelay.hardware.platform import windows
+
+        rows = [
+            ("Intel(R) HD Graphics Family", ""),
+            ("Intel(R) HD Graphics Family", ""),
+        ]
+
+        def enumerate_devices(_device, index, display_ptr, _flags):
+            if index >= len(rows):
+                return 0
+            display = ctypes.cast(
+                display_ptr, ctypes.POINTER(windows._DISPLAY_DEVICEW)
+            ).contents
+            display.DeviceString = rows[index][0]
+            display.DeviceID = rows[index][1]
+            return 1
+
+        with patch.object(
+            windows.user32, "EnumDisplayDevicesW", side_effect=enumerate_devices
+        ):
+            gpus = self.adapter._collect_gpus()
+
+        self.assertEqual(len(gpus), 1)
 
     def test_native_ip_helper_row_matches_windows_sdk_layout(self):
         from nativerelay.hardware.platform.windows import _MIB_IF_ROW2

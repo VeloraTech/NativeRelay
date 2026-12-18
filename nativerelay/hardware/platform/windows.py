@@ -798,6 +798,7 @@ class WindowsHardwareAdapter(HardwareAdapter):
     def _collect_gpus(self):
         """Enumerate display adapters with the native Windows display API first."""
         devices = []
+        seen_adapters = set()
         index = 0
         while True:
             display = _DISPLAY_DEVICEW()
@@ -820,6 +821,19 @@ class WindowsHardwareAdapter(HardwareAdapter):
                     else "qualcomm" if "VEN_5143" in device_id
                     else model.lower()
                 )
+                # EnumDisplayDevices can expose the same adapter more than
+                # once (for example, through multiple display paths). Prefer
+                # its Plug-and-Play identity so separate adapters with the
+                # same marketing name are retained. Fall back to vendor/model
+                # only when Windows provides no device identity.
+                adapter_key = (
+                    ("pnp", device_id) if device_id
+                    else ("model", vendor_raw.casefold(), model.casefold())
+                )
+                if adapter_key in seen_adapters:
+                    index += 1
+                    continue
+                seen_adapters.add(adapter_key)
                 devices.append(GpuDevice(
                     vendor=self._map_gpu_vendor(vendor_raw),
                     model=model,
