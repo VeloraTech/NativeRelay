@@ -16,7 +16,7 @@ This document separates automated test results, maintainer-run smoke tests, and 
 | Linux CI live fanotify integration | Not verified | Fanotify initialized only in directory-only mode, but the runner delivered no scoped directory-open event. The test explicitly skipped this environment limitation; the workflow's green result must not be interpreted as a fanotify pass. |
 | Linux interactive broker authorization | Pending | WSL2 had no active logind session and no supported Polkit authentication agent. The broker correctly refused to start. |
 | Windows CI | Passed | Windows 2022 and 2025 test jobs passed; each ran 238 tests with 18 platform/environment skips. These are automated tests, not an interactive secure-desktop prompt test. |
-| Windows interactive token/raw broker smoke | Previously passed; rerun required | The maintainer previously ran token and raw modes on native Windows successfully. Both modes must be repeated against the final PR-integrated revision before release. |
+| Windows interactive token/raw broker smoke | Passed on PR revision | The maintainer reran both token and raw modes from the updated PR checkout in a native Windows user session after the smoke script import-path fix. Both commands completed successfully. Raw network identifiers are not included in this record. |
 | macOS broker | Unsupported | Native macOS broker IPC, Keychain storage, and OS-native consent are not implemented. |
 
 ## Maintainer's WSL2 results
@@ -53,11 +53,11 @@ The Linux collector workflow ran on Ubuntu 22.04 and Ubuntu 24.04.
 
 The live integration test is being kept honest: advanced file-capable fanotify modes must deliver the expected open and modify events or fail; the limited directory-only fallback only checks a directory-open event and reports a skip if the host does not deliver it. A skip is not counted as verification.
 
-## Windows evidence and next required check
+## Windows evidence
 
 Windows CI jobs for Windows Server 2022 and 2025 passed the automated suite (238 tests, 18 skips per job). These tests cover Windows broker wiring, named-pipe peer identity, consent adapter behavior, and token/raw permission separation through automated test doubles and fixtures. They do not replace an interactive test on the maintainer's physical Windows session.
 
-Before release, rerun both commands from the final merged checkout in a native Windows user session:
+The maintainer also reran both smoke commands from the updated PR #39 checkout in a native Windows user session, after the direct-script import-path fix was added. Both token and raw modes completed successfully:
 
 ```powershell
 python scripts\network_identity_smoke.py --mode token
@@ -68,6 +68,6 @@ Confirm that token mode returns only `nrid:v1:` pseudonyms and does not request 
 
 ## Release gate
 
-Do not describe Linux fanotify or Linux interactive Polkit authorization as fully verified until they pass on a real supported Linux desktop host. Do not describe Windows interactive verification as current-release evidence until both smoke commands have been rerun against the final merged revision.
+Do not describe Linux fanotify or Linux interactive Polkit authorization as fully verified until they pass on a real supported Linux desktop host. Windows native token/raw smoke verification is complete for the PR #39 revision; rerun it if the Windows broker or smoke-test implementation changes after this validation.
 
 The release can proceed with clearly documented platform limits if all release-critical automated checks pass and the Windows native smoke tests pass. macOS must remain explicitly unsupported until its broker and authorization path are implemented and tested.
