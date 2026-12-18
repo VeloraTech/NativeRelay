@@ -43,8 +43,9 @@ class BrokerHostTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as root:
             wheel_name = build_wheel(root)
+            from nativerelay.build import NAME, VERSION
             with ZipFile(root + "/" + wheel_name) as wheel:
-                entrypoints = wheel.read("nativerelay-0.4.0.dist-info/entry_points.txt")
+                entrypoints = wheel.read(f"{NAME}-{VERSION}.dist-info/entry_points.txt")
         self.assertIn(b"nativerelay-broker = nativerelay.privacy.broker_host:main", entrypoints)
         self.assertIn(b"nativerelay-privacy = nativerelay.privacy.runtime_cli:main", entrypoints)
 
