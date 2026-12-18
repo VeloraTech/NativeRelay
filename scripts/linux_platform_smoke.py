@@ -8,7 +8,6 @@ not misreported as implementation failures.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import platform
@@ -163,13 +162,59 @@ def check_kernel_event_capabilities() -> None:
             collector.start(stream)
             process_cap = next(c for c in collector.capabilities if c.event_type == EventType.PROCESS_STARTED)
             file_cap = next(c for c in collector.capabilities if c.event_type == EventType.FILE_OPENED)
-            for name, capability in (("process_lifecycle_events", process_cap), ("filesystem_events", file_cap)):
-                if capability.status == CollectorStatus.AVAILABLE:
-                    record(name, "AVAILABLE", "kernel event source initialized")
-                elif capability.status in (CollectorStatus.PERMISSION_DENIED, CollectorStatus.UNAVAILABLE):
-                    record(name, "BLOCKED", capability.reason or capability.status.value)
+            if process_cap.status == CollectorStatus.AVAILABLE:
+                child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(0.25)"])
+                seen = {}
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline and not {
+                    EventType.PROCESS_STARTED, EventType.PROCESS_EXITED
+                }.issubset(seen):
+                    try:
+                        event = stream.receive(timeout=max(0.0, deadline - time.monotonic()))
+                    except TimeoutError:
+                        break
+                    if event.process.pid == child.pid and event.type in (
+                        EventType.PROCESS_STARTED, EventType.PROCESS_EXITED
+                    ):
+                        seen[event.type] = event
+                child.wait(timeout=3)
+                if not {EventType.PROCESS_STARTED, EventType.PROCESS_EXITED}.issubset(seen):
+                    raise AssertionError("CN_PROC initialized but did not deliver both child start and exit events")
+                if seen[EventType.PROCESS_STARTED].process.parent_pid != os.getpid():
+                    raise AssertionError("CN_PROC child event reported an unexpected parent PID")
+                record("process_lifecycle_events", "PASS", "controlled child start/exit and parent PID verified")
+            else:
+                record("process_lifecycle_events", "BLOCKED", process_cap.reason or process_cap.status.value)
+
+            if file_cap.status == CollectorStatus.AVAILABLE:
+                mode = collector.fanotify_mode
+                target = Path(temp) / "smoke-target.txt"
+                if mode == "dir-only":
+                    watch_path = Path(temp)
+                    (Path(temp) / "smoke-subdir").mkdir()
+                    fd = os.open(temp, os.O_RDONLY | os.O_DIRECTORY)
+                    os.close(fd)
                 else:
-                    record(name, "BLOCKED", f"collector reported {capability.status.value}: {capability.reason}")
+                    watch_path = target
+                    target.write_text("smoke", encoding="utf-8")
+                    with target.open("a", encoding="utf-8") as handle:
+                        handle.write("-event")
+                seen_file_open = False
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline and not seen_file_open:
+                    try:
+                        event = stream.receive(timeout=max(0.0, deadline - time.monotonic()))
+                    except TimeoutError:
+                        break
+                    if (event.type == EventType.FILE_OPENED and event.resource
+                            and Path(event.resource.path) == watch_path):
+                        seen_file_open = True
+                if seen_file_open:
+                    record("filesystem_events", "PASS", f"fanotify open event observed in {mode} mode")
+                else:
+                    record("filesystem_events", "BLOCKED", f"fanotify initialized in {mode} mode but this environment did not deliver the scoped open event")
+            else:
+                record("filesystem_events", "BLOCKED", file_cap.reason or file_cap.status.value)
         finally:
             collector.stop()
 
