@@ -29,6 +29,7 @@ class InstallationScriptTests(unittest.TestCase):
 
     def test_windows_installer_uses_user_scope_and_preserves_shared_path(self):
         installer = Path("packaging/windows/Install-NativeRelay.ps1").read_text()
+        self.assertTrue(installer.lstrip().startswith("param("))
         self.assertIn("pip install --user --upgrade nativerelay", installer)
         self.assertIn('SetEnvironmentVariable("Path"', installer)
         self.assertIn('"User")', installer)
