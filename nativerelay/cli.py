@@ -12,6 +12,8 @@ import time
 from dataclasses import asdict
 from datetime import datetime, timezone
 
+from . import __version__
+
 from .hardware import get_hardware_profile, get_resource_snapshot
 from .stream import EventStream, StreamClosed
 
@@ -25,6 +27,11 @@ EXIT_RUNTIME_FAILURE = 4
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="nativerelay", description="Observe local operating-system events")
+    parser.add_argument(
+        "--version", "-V", action="version",
+        version=f"%(prog)s {__version__}",
+        help="show the installed NativeRelay version and exit",
+    )
     commands = parser.add_subparsers(dest="command", required=True)
 
     observe = commands.add_parser("observe", help="stream process and scoped file events")

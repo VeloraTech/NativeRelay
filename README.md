@@ -39,6 +39,8 @@ Capabilities distinguish supported (implemented but not started), available (act
 Python 3.11 or newer is required. Linux and Windows 10/11 use only standard-library Python modules and native OS facilities. From a Linux checkout:
 
 ```sh
+nativerelay --version
+nativerelay -V
 python -m nativerelay.cli capabilities --scope /path/to/workspace
 python -m nativerelay.cli observe --scope /path/to/workspace
 python -m nativerelay.cli observe --scope /path/to/workspace --json
