@@ -1,7 +1,9 @@
 """Opt-in live Linux tests for CN_PROC and fanotify.
 
-Run on a Linux host with NATIVERELAY_LINUX_INTEGRATION=1. The fanotify test
-requires CAP_SYS_ADMIN; the process test generally requires CAP_NET_ADMIN.
+Run on a Linux host with NATIVERELAY_LINUX_INTEGRATION=1. Advanced fanotify
+modes require CAP_SYS_ADMIN; the directory-only fallback may initialize with
+less privilege but can be unavailable in containerized environments. The
+process test generally requires CAP_NET_ADMIN.
 """
 import os
 import platform
