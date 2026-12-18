@@ -59,12 +59,18 @@ jobs:
               if not tag.startswith("v"):
                   raise SystemExit(f"Expected a v-prefixed release tag, got {tag!r}")
               tag_version = tag[1:]
-              if tag_version != project_version:
+              match = re.fullmatch(
+                  r"(\d+\.\d+\.\d+)(?:-(?:alpha|beta|rc)\.\d+)?",
+                  tag_version,
+                  re.IGNORECASE,
+              )
+              if not match or match.group(1) != project_version:
                   raise SystemExit(
-                      f"Release tag {tag_version} must match package version {project_version}"
+                      f"Release tag {tag_version} must identify package version {project_version} "
+                      "with an optional -alpha.N, -beta.N, or -rc.N prerelease suffix"
                   )
-              stable_release = re.fullmatch(r"\d+\.\d+\.\d+", tag_version) is not None
-              print(f"Release tag verified: {tag}")
+              stable_release = tag_version == project_version
+              print(f"Release tag verified: {tag} (stable={stable_release})")
           else:
               print(f"Branch/PR package version verified: {project_version}")
 
@@ -91,6 +97,30 @@ jobs:
           path: dist/*.whl
           if-no-files-found: error
           retention-days: 7
+
+  github_release:
+    name: Create GitHub release with downloadable wheel
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download wheel artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: python-distributions
+          path: dist
+
+      - name: Create stable or prerelease and attach wheel
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: NativeRelay ${{ github.ref_name }}
+          prerelease: ${{ needs.build.outputs.stable_release != 'true' }}
+          generate_release_notes: true
+          files: dist/*.whl
+          fail_on_unmatched_files: true
 
   publish:
     name: Publish wheel to PyPI
