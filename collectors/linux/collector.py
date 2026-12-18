@@ -20,10 +20,10 @@ Fanotify modes (tried in order):
 5. "dir-only" - FAN_CLASS_NOTIF + FAN_MARK_ONLYDIR on scope directory
    - Single directory only (non-recursive), OPEN/MODIFY only
    - Works without FAN_REPORT_FID, minimal privileges
-   - NOTE: In container sandboxes (e.g., GitHub Actions), kernel may not deliver
-     events for directory modifications even when setup succeeds. This is an
-     environment limitation, not a collector bug. Full verification requires
-     a non-containerized Linux host with CAP_SYS_ADMIN.
+   - NOTE: In container sandboxes (e.g., GitHub Actions), the kernel may not
+     deliver events for the marked directory even when setup succeeds. This is
+     an environment limitation, not proof of collector event delivery. Full
+     verification requires a suitable non-containerized Linux host.
 """
 from __future__ import annotations
 import ctypes
@@ -224,7 +224,14 @@ class LinuxCollector(Collector):
                 if remaining <= 0:
                     raise TimeoutError("CN_PROC sent no subscription acknowledgement; process events may be disabled or this PID namespace may not be the kernel's initial namespace")
                 sock.settimeout(remaining)
-                packet = sock.recv(65536)
+                try:
+                    packet = sock.recv(65536)
+                except socket.timeout as exc:
+                    raise TimeoutError(
+                        "CN_PROC subscription acknowledgement timed out; the kernel did not confirm "
+                        "this subscriber. Process events are unavailable in this PID namespace/kernel "
+                        "configuration (root privileges do not necessarily bypass namespace restrictions)."
+                    ) from exc
                 try: self._parse_proc_packet(packet)
                 except (ValueError, struct.error, OSError) as exc:
                     self.health["errors"].append(f"malformed process event during startup: {exc}")

@@ -36,7 +36,7 @@ The collector does not read file contents, hash files, read environment-variable
 
 Unit tests cover the event model and stream, connector parsing and acknowledgement, surfaced overrun handling, fanotify loss parsing, and path filtering. The opt-in integration tests use a temporary child process and filesystem objects.
 
-The privileged [Linux collector workflow](../.github/workflows/linux-collector.yml) runs on Ubuntu 22.04 and 24.04 and requires live CN_PROC process lifecycle/parent-PID and fanotify open/modify attribution checks to pass. It does not currently validate live create/delete/rename delivery. On the documented WSL2 development environment, root fanotify open/modify testing passed, while CN_PROC did not acknowledge subscription from the distro's non-initial PID namespace.
+The privileged [Linux collector workflow](../.github/workflows/linux-collector.yml) runs on Ubuntu 22.04 and 24.04. The live CN_PROC process lifecycle/parent-PID test is required and passed on both runners. The fanotify test is attempted, but the directory-only fallback explicitly skips when the runner initializes fanotify without delivering the scoped directory-open event; therefore a green workflow does not establish live fanotify event delivery. The workflow does not currently validate live create/delete/rename delivery. In the maintainer's WSL2 session, CN_PROC did not acknowledge subscription from the distro's non-initial PID namespace. Elevated fanotify initialized in directory-only mode but did not deliver the expected scoped open event. Both are recorded as environment-blocked, not successful live event tests.
 
 Use the runtime `capabilities` command and inspect collector status; a quiet event stream is not evidence that no activity occurred:
 
@@ -44,3 +44,15 @@ Use the runtime `capabilities` command and inspect collector status; a quiet eve
 python -m nativerelay.cli capabilities --scope /workspace
 python -m nativerelay.cli observe --scope /workspace --json
 ```
+
+### WSL-compatible host smoke checks
+
+The repository includes a non-destructive smoke suite for Linux facilities that can be exercised from WSL2 without a desktop login session:
+
+```sh
+python scripts/linux_platform_smoke.py
+```
+
+It verifies kernel-derived Unix-socket peer identity (including pidfd pinning), Linux network-interface/IP/MAC enumeration and interface scoping, local TCP/UDP networking, and private broker socket permissions. It validates network identifiers in memory and deliberately does not print them.
+
+The suite also starts the Linux event collector and, when the sources initialize, exercises a controlled child-process start/exit and a scoped fanotify open event. A permission or namespace restriction is reported as `BLOCKED`, not silently treated as success; an initialized source that does not deliver the controlled event is also reported as `BLOCKED` for environment-level investigation. A `PASS` for the smoke suite does not replace the separate interactive Polkit/logind authorization test, nor does it prove that process or filesystem event sources are available in every Linux environment.
