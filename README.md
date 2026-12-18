@@ -89,6 +89,7 @@ The event contract does not require consumers to import a platform collector at 
 - [Event model](docs/event-model.md)
 - [Linux support and limits](docs/linux-support.md)
 - [Platform support](docs/platform-support.md)
+- [Platform validation record](docs/platform-validation.md)
 - [Privacy](docs/privacy.md)
 - [Network identity and privacy](docs/network-identity-privacy.md)
 - [Development and testing](docs/development.md)
