@@ -3,7 +3,7 @@
 Existing event APIs remain stable; information-provider helpers are additive.
 """
 
-__version__ = "0.5.0"
+__version__ = "0.5.1"
 from .model import Capability, CollectorStatus, Event, EventType, Process, Resource
 from .stream import EventStream, StreamClosed
 from .hardware import get_hardware_profile, get_resource_snapshot, get_provider_info

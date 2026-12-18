@@ -85,7 +85,7 @@ class CliTests(unittest.TestCase):
                 with self.assertRaises(SystemExit) as raised:
                     main([flag])
             self.assertEqual(raised.exception.code, 0)
-            self.assertEqual(stdout.getvalue().strip(), "nativerelay 0.5.0")
+            self.assertEqual(stdout.getvalue().strip(), "nativerelay 0.5.1")
             self.assertEqual(stderr.getvalue(), "")
 
     def test_version_flag_is_available_before_subcommands(self):
@@ -93,7 +93,7 @@ class CliTests(unittest.TestCase):
         with patch("sys.stdout", stdout), self.assertRaises(SystemExit) as raised:
             main(["--version", "hardware"])
         self.assertEqual(raised.exception.code, 0)
-        self.assertEqual(stdout.getvalue().strip(), "nativerelay 0.5.0")
+        self.assertEqual(stdout.getvalue().strip(), "nativerelay 0.5.1")
 
     def test_console_script_is_declared_for_installed_package(self):
         project = tomllib.loads(Path("pyproject.toml").read_text())
