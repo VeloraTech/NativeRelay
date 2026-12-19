@@ -428,6 +428,7 @@ class WindowsCollectorUnitTests(unittest.TestCase):
         self.assertEqual(decoded["FileObject"], 2)
         self.assertEqual(decoded["FileKey"], 3)
         self.assertEqual(decoded["InfoClass"], 10)
+        self.assertEqual(decoded["IssuingThreadId"], 77)
 
     def test_kernel_file_etw_does_not_invent_path_when_file_key_is_unknown(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -496,6 +497,7 @@ class WindowsCollectorUnitTests(unittest.TestCase):
         self.assertEqual(deleted["FileObject"], 2)
         self.assertEqual(deleted["FileKey"], 3)
         self.assertEqual(deleted["FilePath"], path)
+        self.assertEqual(deleted["IssuingThreadId"], 55)
 
         create_payload = (
             (1).to_bytes(8, "little") + (2).to_bytes(8, "little")
@@ -506,6 +508,7 @@ class WindowsCollectorUnitTests(unittest.TestCase):
         created = decode_kernel_file_payload(12, 1, 0, create_payload)
         self.assertEqual(created["FileObject"], 2)
         self.assertEqual(created["FileName"], path)
+        self.assertEqual(created["IssuingThreadId"], 77)
 
 
     def test_kernel_file_etw_decodes_create_new_file_v1_payload(self):
@@ -537,6 +540,7 @@ class WindowsCollectorUnitTests(unittest.TestCase):
         decoded = decode_kernel_file_payload(16, 0, 0, payload)
         self.assertEqual(decoded["FileObject"], 0x200)
         self.assertEqual(decoded["FileKey"], 0x300)
+        self.assertEqual(decoded["IssuingThreadId"], 0x150)
 
 
 
