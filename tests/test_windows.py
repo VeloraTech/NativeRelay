@@ -268,9 +268,11 @@ class WindowsCollectorUnitTests(unittest.TestCase):
                 "FileKey": 1234,
                 "FileName": path,
             })
+            decoder._resolve_thread_pid = lambda thread_id: 9876
             decoder.handle(16, {
-                "EventHeader": {"ProcessId": 9876},
+                "EventHeader": {"ProcessId": 4},
                 "FileKey": 1234,
+                "IssuingThreadId": 7654,
             })
             event = collector._stream.receive(timeout=0)
             self.assertEqual(event.type, EventType.FILE_MODIFIED)
@@ -413,6 +415,7 @@ class WindowsCollectorUnitTests(unittest.TestCase):
         write = decode_kernel_file_payload(16, 1, 0, write_payload)
         self.assertEqual(write["FileObject"], 0x200)
         self.assertEqual(write["FileKey"], 0x1234)
+        self.assertEqual(write["IssuingThreadId"], 77)
 
     def test_kernel_file_etw_decodes_raw_v1_path_and_create_records(self):
         path = r"C:\Temp\etw-path.txt"
