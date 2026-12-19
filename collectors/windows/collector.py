@@ -1017,8 +1017,12 @@ class WindowsCollector(Collector):
                 id=event.id, sequence=self._sequence,
             )
             stream = self._stream
-        if stream is not None and not stream.publish(event):
+        if stream is None:
+            return False
+        published = stream.publish(event)
+        if not published:
             self.health["dropped"] = stream.dropped
+        return published
 
     def _record_loss(self, reason, count):
         with self._lock:
