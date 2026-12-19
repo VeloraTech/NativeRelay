@@ -37,17 +37,26 @@ jobs:
           RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
           python - <<'PY'
+          import ast
           import os
-          import re
           import tomllib
           from pathlib import Path
 
           project_version = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
-          build_source = Path("nativerelay/build.py").read_text()
-          match = re.search(r"""^VERSION\s*=\s*["']([^"']+)["']\s*$""", build_source, re.MULTILINE)
-          if not match:
-              raise SystemExit("Could not find VERSION in nativerelay/build.py")
-          build_version = match.group(1)
+          build_tree = ast.parse(Path("nativerelay/build.py").read_text())
+          build_version = next(
+              (
+                  node.value.value
+                  for node in build_tree.body
+                  if isinstance(node, ast.Assign)
+                  and any(isinstance(target, ast.Name) and target.id == "VERSION" for target in node.targets)
+                  and isinstance(node.value, ast.Constant)
+                  and isinstance(node.value.value, str)
+              ),
+              None,
+          )
+          if build_version is None:
+              raise SystemExit("Could not find a literal VERSION assignment in nativerelay/build.py")
           if project_version != build_version:
               raise SystemExit(
                   f"pyproject.toml ({project_version}) and nativerelay/build.py ({build_version}) must match"

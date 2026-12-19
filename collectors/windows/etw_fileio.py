@@ -106,7 +106,11 @@ def decode_kernel_file_payload(event_id: int, version: int, header_flags: int, p
         return {"FileObject": pointer(2 * p), "FileKey": pointer(3 * p)}
     if event_id == 16:
         if version >= 1:
-            return {"FileObject": pointer(8 + p), "FileKey": pointer(8 + 2 * p)}
+            return {
+                "FileObject": pointer(8 + p),
+                "FileKey": pointer(8 + 2 * p),
+                "IssuingThreadId": uint32(8 + 3 * p),
+            }
         return {"FileObject": pointer(8 + 2 * p), "FileKey": pointer(8 + 3 * p)}
     if event_id == 29:
         if version >= 1:
@@ -219,6 +223,7 @@ class KernelFileEventDecoder:
         }
         self.file_paths: dict[object, str] = {}
         self.pending_renames: set[object] = set()
+        self.thread_pid_cache: dict[int, int] = {}
         self.stats = {
             "events": {}, "versions": {}, "unresolved": 0, "out_of_scope": 0,
             "emitted": {}, "out_of_scope_samples": [],
@@ -272,6 +277,10 @@ class KernelFileEventDecoder:
                 self.pending_renames.add(key)
             return
         if event_id == 16:
+            # Kernel-File writes may be attributed to System (PID 4).
+            # Use the issuing thread to recover the originating process.
+            if pid == 4:
+                pid = self._write_actor_pid(record.get("IssuingThreadId"))
             path = None
             matched_key = None
             for raw_key in (record.get("FileKey"), record.get("FileObject")):
@@ -300,6 +309,46 @@ class KernelFileEventDecoder:
             return
         if event_id == 30:
             self._emit(EventType.FILE_CREATED, pid, record.get("FileName"), event_id)
+
+    def _write_actor_pid(self, raw_thread_id):
+        try:
+            thread_id = int(raw_thread_id or 0)
+        except (TypeError, ValueError):
+            return 0
+        if thread_id <= 0:
+            return 0
+        cached = self.thread_pid_cache.get(thread_id)
+        if cached is not None:
+            return cached
+        resolved = self._resolve_thread_pid(thread_id)
+        if resolved:
+            self.thread_pid_cache[thread_id] = resolved
+            if len(self.thread_pid_cache) > 8192:
+                self.thread_pid_cache.pop(next(iter(self.thread_pid_cache)))
+            return resolved
+        return 0
+
+    @staticmethod
+    def _resolve_thread_pid(thread_id):
+        if os.name != "nt":
+            return None
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        open_thread = kernel32.OpenThread
+        open_thread.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+        open_thread.restype = ctypes.c_void_p
+        get_pid = kernel32.GetProcessIdOfThread
+        get_pid.argtypes = [ctypes.c_void_p]
+        get_pid.restype = ctypes.c_uint32
+        close_handle = kernel32.CloseHandle
+        close_handle.argtypes = [ctypes.c_void_p]
+        close_handle.restype = ctypes.c_int
+        handle = open_thread(0x0800, 0, thread_id)
+        if not handle:
+            return None
+        try:
+            return int(get_pid(handle) or 0) or None
+        finally:
+            close_handle(handle)
 
     def _forget(self, raw_key):
         key = _as_key(raw_key)
