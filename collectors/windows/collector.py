@@ -196,6 +196,8 @@ class WindowsCollector(Collector):
         self._directory_handle = None
         self._directory_event = None
         self._etw_file_source = None
+        self._directory_source_active = False
+        self._file_actor_cache = {}
         self._active_overlapped = None
         self._last_losses = {}
         self._last_loss_generation = 0
@@ -258,6 +260,8 @@ class WindowsCollector(Collector):
         self._elevated_watcher = None
         self._process_mode = None
         self._etw_file_source = None
+        self._directory_source_active = False
+        self._file_actor_cache = {}
         self.health = {"process": "not_started", "filesystem": "not_started",
                        "filesystem_source": "not_started", "file_attribution": "unknown",
                        "dropped": 0, "errors": []}
@@ -709,6 +713,17 @@ class WindowsCollector(Collector):
         if os.name != "nt":
             self._failure("filesystem", OSError("Windows file telemetry requires Windows"))
             return
+
+        # Arm directory notifications first. ETW can start successfully while
+        # its file identity/name correlation is incomplete, so it must never
+        # be the only source responsible for detecting filesystem changes.
+        self.health["filesystem_source"] = "read_directory_changes"
+        self._start_directory_source()
+        directory_available = (
+            self.health["filesystem"] == CollectorStatus.AVAILABLE.value
+        )
+        self._directory_source_active = directory_available
+
         try:
             from collectors.windows.etw_fileio import WindowsKernelFileIoSource
             source = WindowsKernelFileIoSource(self)
@@ -717,32 +732,42 @@ class WindowsCollector(Collector):
         except Exception as exc:
             self._etw_file_source = None
             self.health["errors"].append(
-                f"Kernel-File ETW unavailable; falling back to ReadDirectoryChangesW: {exc}"
+                f"Kernel-File ETW unavailable; file events use ReadDirectoryChangesW: {exc}"
             )
             self.health["file_attribution"] = "unknown"
-            self.health["filesystem_source"] = "read_directory_changes"
-            self._start_directory_source()
-            if self.health["filesystem"] == CollectorStatus.AVAILABLE.value:
+            if directory_available:
+                self.health["filesystem_source"] = "read_directory_changes"
                 self.health["filesystem"] = CollectorStatus.DEGRADED.value
                 self._set_status(
                     (EventType.FILE_CREATED, EventType.FILE_MODIFIED,
                      EventType.FILE_DELETED, EventType.FILE_RENAMED),
                     CollectorStatus.DEGRADED,
-                    "ReadDirectoryChangesW fallback reports changes without the originating process PID",
+                    "ReadDirectoryChangesW detects scoped file changes; originating process IDs are unavailable",
                     attribution="unknown",
                 )
             return
 
-        self.health["filesystem"] = CollectorStatus.AVAILABLE.value
-        self.health["filesystem_source"] = "kernel_etw"
         self.health["file_attribution"] = "kernel_etw"
-        self._set_status(
-            (EventType.FILE_CREATED, EventType.FILE_MODIFIED,
-             EventType.FILE_DELETED, EventType.FILE_RENAMED),
-            CollectorStatus.AVAILABLE,
-            "Microsoft-Windows-Kernel-File ETW events with originating process IDs",
-            attribution="kernel_etw",
-        )
+        if directory_available:
+            self.health["filesystem"] = CollectorStatus.AVAILABLE.value
+            self.health["filesystem_source"] = "read_directory_changes+kernel_etw"
+            self._set_status(
+                (EventType.FILE_CREATED, EventType.FILE_MODIFIED,
+                 EventType.FILE_DELETED, EventType.FILE_RENAMED),
+                CollectorStatus.AVAILABLE,
+                "ReadDirectoryChangesW provides file-change coverage; Kernel-File ETW supplies best-effort actor attribution",
+                attribution="kernel_etw",
+            )
+        else:
+            self.health["filesystem"] = CollectorStatus.DEGRADED.value
+            self.health["filesystem_source"] = "kernel_etw"
+            self._set_status(
+                (EventType.FILE_CREATED, EventType.FILE_MODIFIED,
+                 EventType.FILE_DELETED, EventType.FILE_RENAMED),
+                CollectorStatus.DEGRADED,
+                "ReadDirectoryChangesW is unavailable; Kernel-File ETW is operating as best-effort coverage",
+                attribution="kernel_etw",
+            )
 
     def _start_directory_source(self):
         if os.name != "nt":
@@ -935,13 +960,46 @@ class WindowsCollector(Collector):
                 }.get(action)
                 if mapped is not None:
                     event_type, metadata = mapped
+                    pid = self._file_actor_for_path(normalized_path)
+                    event_metadata = {"observedBy": "read_directory_changes", **metadata}
+                    if pid > 0:
+                        event_metadata["actorObservedBy"] = "kernel_etw"
                     self._publish(Event(
-                        event_type, self.platform, self.name, Process(0),
-                        Resource("file", str(path)), metadata=metadata,
+                        event_type, self.platform, self.name, Process(pid),
+                        Resource("file", str(path)), metadata=event_metadata,
                     ))
             if next_offset == 0:
                 return
             offset += next_offset
+
+    def _remember_file_actor(self, path, pid):
+        if pid <= 0:
+            return
+        key = os.path.normcase(os.path.abspath(os.fspath(path)))
+        now = time.monotonic()
+        with self._lock:
+            self._file_actor_cache[key] = (int(pid), now)
+            if len(self._file_actor_cache) > 8192:
+                cutoff = now - 5.0
+                self._file_actor_cache = {
+                    item_path: value for item_path, value in self._file_actor_cache.items()
+                    if value[1] >= cutoff
+                }
+                while len(self._file_actor_cache) > 8192:
+                    self._file_actor_cache.pop(next(iter(self._file_actor_cache)))
+
+    def _file_actor_for_path(self, path):
+        key = os.path.normcase(os.path.abspath(os.fspath(path)))
+        now = time.monotonic()
+        with self._lock:
+            cached = self._file_actor_cache.get(key)
+            if cached is None:
+                return 0
+            pid, observed_at = cached
+            if now - observed_at > 2.0:
+                self._file_actor_cache.pop(key, None)
+                return 0
+            return pid
 
     def _publish(self, event):
         with self._lock:
