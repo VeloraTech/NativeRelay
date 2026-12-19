@@ -973,26 +973,6 @@ class WindowsCollector(Collector):
                 return
             offset += next_offset
 
-    def _remember_etw_file_event(self, event_type, path):
-        key = (
-            event_type.value,
-            os.path.normcase(os.path.abspath(os.fspath(path))),
-        )
-        now = time.monotonic()
-        with self._lock:
-            cache = getattr(self, "_recent_etw_file_events", None)
-            if cache is None:
-                cache = self._recent_etw_file_events = {}
-            cache[key] = now
-            if len(cache) > 8192:
-                cutoff = now - 1.0
-                self._recent_etw_file_events = {
-                    item: observed_at for item, observed_at in cache.items()
-                    if observed_at >= cutoff
-                }
-                while len(self._recent_etw_file_events) > 8192:
-                    self._recent_etw_file_events.pop(next(iter(self._recent_etw_file_events)))
-
     def _has_recent_etw_file_event(self, event_type, path):
         key = (
             event_type.value,
@@ -1025,7 +1005,24 @@ class WindowsCollector(Collector):
             if published and etw_file_key is not None:
                 # Publish and mark the duplicate key under the same lock so a
                 # concurrent directory callback cannot slip between the two.
-                self._remember_etw_file_event(*etw_file_key)
+                event_type, path = etw_file_key
+                key = (
+                    event_type.value,
+                    os.path.normcase(os.path.abspath(os.fspath(path))),
+                )
+                now = time.monotonic()
+                cache = getattr(self, "_recent_etw_file_events", None)
+                if cache is None:
+                    cache = self._recent_etw_file_events = {}
+                cache[key] = now
+                if len(cache) > 8192:
+                    cutoff = now - 1.0
+                    self._recent_etw_file_events = {
+                        item: observed_at for item, observed_at in cache.items()
+                        if observed_at >= cutoff
+                    }
+                    while len(self._recent_etw_file_events) > 8192:
+                        self._recent_etw_file_events.pop(next(iter(self._recent_etw_file_events)))
             elif not published:
                 self.health["dropped"] = stream.dropped
             return published
