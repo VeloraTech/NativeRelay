@@ -260,24 +260,25 @@ class KernelFileEventDecoder:
         if not path:
             self.stats["unresolved"] += 1
             return
-        raw_normalized = os.path.normcase(os.path.abspath(path))
-        if not any(_is_within(raw_normalized, alias) for alias in self.scope_aliases):
-            self.stats["out_of_scope"] += 1
-            return
+        # Canonicalize before checking scope. A raw ETW path may use an 8.3
+        # alias while the collector scope is stored in its long form (or vice
+        # versa). Checking once against aliases and then again against only
+        # the canonical scope can reject a path that was already accepted.
         path = _canonicalize_path(path)
         normalized = os.path.normcase(os.path.abspath(path))
+        matched_scope = next(
+            (alias for alias in sorted(self.scope_aliases, key=len, reverse=True)
+             if _is_within(normalized, alias)),
+            None,
+        )
+        if matched_scope is None:
+            self.stats["out_of_scope"] += 1
+            return
         collector = self.collector
         if not collector.include_self_events and normalized in self.internal_paths:
             return
         candidate = Path(path)
         path_filter = collector._path_filter
-        try:
-            if os.path.commonpath((self.scope, normalized)) != self.scope:
-                self.stats["out_of_scope"] += 1
-                return
-        except ValueError:
-            self.stats["out_of_scope"] += 1
-            return
         full_path = os.fspath(candidate)
         name = os.path.basename(full_path)
         if path_filter.include_patterns and not any(
