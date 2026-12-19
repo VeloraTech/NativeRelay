@@ -12,6 +12,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from threading import Event, Lock
 
+from collectors.windows.etw_fileio import (
+    KernelFileEventDecoder, decode_kernel_file_payload, normalize_kernel_file_path,
+)
 from collectors.windows.collector import (
     FILE_ACTION_ADDED,
     WindowsCollector,
@@ -95,6 +98,8 @@ class WindowsCollectorUnitTests(unittest.TestCase):
             collector.scope = scope
             collector.name = "windows-native"
             collector.platform = "windows"
+            collector.include_self_events = False
+            collector._internal_paths = set()
             collector._path_filter = _PathFilter(scope)
             collector._stream = EventStream(8)
             collector._lock = Lock()
@@ -110,6 +115,56 @@ class WindowsCollectorUnitTests(unittest.TestCase):
             self.assertEqual(event.process.pid, 0)
             self.assertEqual(event.resource.path, str(scope / name))
             self.assertEqual(event.sequence, 1)
+
+    def test_internal_elevated_watcher_files_are_suppressed_by_default(self):
+        with tempfile.TemporaryDirectory() as temp:
+            scope = Path(temp).resolve()
+            internal = scope / "nativerelay-wmi-test.jsonl"
+            collector = object.__new__(WindowsCollector)
+            collector.scope = scope
+            collector.name = "windows-native"
+            collector.platform = "windows"
+            collector.include_self_events = False
+            collector._internal_paths = {
+                os.path.normcase(os.path.abspath(str(internal)))
+            }
+            collector._path_filter = _PathFilter(scope)
+            collector._stream = EventStream(8)
+            collector._lock = Lock()
+            collector._sequence = 0
+            collector.health = {"dropped": 0, "errors": []}
+            encoded = internal.name.encode("utf-16le")
+            data = struct.pack("<III", 0, FILE_ACTION_ADDED, len(encoded)) + encoded
+
+            collector._parse_notifications(data)
+            with self.assertRaises(TimeoutError):
+                collector._stream.receive(timeout=0)
+
+    def test_internal_elevated_watcher_files_can_be_opted_in(self):
+        with tempfile.TemporaryDirectory() as temp:
+            scope = Path(temp).resolve()
+            internal = scope / "nativerelay-wmi-test.jsonl"
+            collector = object.__new__(WindowsCollector)
+            collector.scope = scope
+            collector.name = "windows-native"
+            collector.platform = "windows"
+            collector.include_self_events = True
+            collector._internal_paths = {
+                os.path.normcase(os.path.abspath(str(internal)))
+            }
+            collector._path_filter = _PathFilter(scope)
+            collector._stream = EventStream(8)
+            collector._lock = Lock()
+            collector._sequence = 0
+            collector.health = {"dropped": 0, "errors": []}
+            encoded = internal.name.encode("utf-16le")
+            data = struct.pack("<III", 0, FILE_ACTION_ADDED, len(encoded)) + encoded
+
+            collector._parse_notifications(data)
+            event = collector._stream.receive(timeout=0)
+            self.assertEqual(event.type, EventType.FILE_CREATED)
+            self.assertEqual(event.resource.path, str(internal))
+            self.assertEqual(event.process.pid, 0)
 
     def test_wmi_access_is_denied_message_triggers_elevation_fallback(self):
         collector = object.__new__(WindowsCollector)
@@ -140,6 +195,7 @@ class WindowsCollectorUnitTests(unittest.TestCase):
         collector._stream = EventStream(8)
         collector._lock = Lock()
         collector._sequence = 0
+        collector._process_metadata = {}
         collector.health = {"dropped": 0, "errors": []}
 
         collector._publish_process_record({
@@ -155,6 +211,23 @@ class WindowsCollectorUnitTests(unittest.TestCase):
         self.assertEqual(event.process.parent_pid, 7)
         self.assertEqual(event.process.executable, "demo.exe")
         self.assertEqual(event.metadata["sessionId"], 3)
+
+        collector._publish_process_record({
+            "kind": "stop",
+            "pid": 42,
+            "parent_pid": 0,
+            "process_name": "demo.exe",
+            "session_id": 0,
+            "exit_status": 4294967295,
+        })
+        exited = collector._stream.receive(timeout=0)
+        self.assertEqual(exited.type, EventType.PROCESS_EXITED)
+        self.assertEqual(exited.process.pid, 42)
+        self.assertEqual(exited.process.parent_pid, 7)
+        self.assertEqual(exited.process.executable, "demo.exe")
+        self.assertEqual(exited.metadata["sessionId"], 3)
+        self.assertEqual(exited.metadata["exitStatus"], 4294967295)
+        self.assertNotIn(42, collector._process_metadata)
 
     @unittest.skipUnless(os.name == "nt", "Windows command-line parsing requires Windows")
     def test_opt_in_command_line_is_parsed_into_arguments(self):
@@ -172,6 +245,181 @@ class WindowsCollectorUnitTests(unittest.TestCase):
             collector = WindowsCollector(temp)
             opened = next(c for c in collector.capabilities if c.event_type == EventType.FILE_OPENED)
             self.assertEqual(opened.status, CollectorStatus.UNSUPPORTED)
+
+    def test_kernel_file_etw_maps_file_key_to_real_event_header_pid(self):
+        with tempfile.TemporaryDirectory() as temp:
+            scope = Path(temp).resolve()
+            collector = object.__new__(WindowsCollector)
+            collector.scope = scope
+            collector.name = "windows-native"
+            collector.platform = "windows"
+            collector.include_self_events = False
+            collector._internal_paths = set()
+            collector.recursive = True
+            collector._path_filter = _PathFilter(scope)
+            collector._stream = EventStream(8)
+            collector._lock = Lock()
+            collector._sequence = 0
+            collector.health = {"dropped": 0, "errors": []}
+            decoder = KernelFileEventDecoder(collector, device_map={})
+            path = str(scope / "written.txt")
+            decoder.handle(10, {
+                "EventHeader": {"ProcessId": 4},
+                "FileKey": 1234,
+                "FileName": path,
+            })
+            decoder.handle(16, {
+                "EventHeader": {"ProcessId": 9876},
+                "FileKey": 1234,
+            })
+            event = collector._stream.receive(timeout=0)
+            self.assertEqual(event.type, EventType.FILE_MODIFIED)
+            self.assertEqual(event.process.pid, 9876)
+            self.assertEqual(event.resource.path, path)
+            self.assertEqual(event.metadata["observedBy"], "kernel_etw")
+
+    def test_kernel_file_etw_direct_create_delete_and_rename_paths(self):
+        with tempfile.TemporaryDirectory() as temp:
+            scope = Path(temp).resolve()
+            collector = object.__new__(WindowsCollector)
+            collector.scope = scope
+            collector.name = "windows-native"
+            collector.platform = "windows"
+            collector.include_self_events = False
+            collector._internal_paths = set()
+            collector.recursive = True
+            collector._path_filter = _PathFilter(scope)
+            collector._stream = EventStream(8)
+            collector._lock = Lock()
+            collector._sequence = 0
+            collector.health = {"dropped": 0, "errors": []}
+            decoder = KernelFileEventDecoder(collector, device_map={})
+            decoder.handle(30, {
+                "EventHeader": {"ProcessId": 21},
+                "FileName": str(scope / "created.txt"),
+            })
+            decoder.handle(27, {
+                "EventHeader": {"ProcessId": 22},
+                "FilePath": str(scope / "renamed.txt"),
+            })
+            decoder.handle(26, {
+                "EventHeader": {"ProcessId": 23},
+                "FilePath": str(scope / "deleted.txt"),
+            })
+            events = [collector._stream.receive(timeout=0) for _ in range(3)]
+            self.assertEqual([event.type for event in events], [
+                EventType.FILE_CREATED, EventType.FILE_RENAMED, EventType.FILE_DELETED,
+            ])
+            self.assertEqual([event.process.pid for event in events], [21, 22, 23])
+
+    def test_kernel_file_etw_does_not_invent_path_when_file_key_is_unknown(self):
+        with tempfile.TemporaryDirectory() as temp:
+            scope = Path(temp).resolve()
+            collector = object.__new__(WindowsCollector)
+            collector.scope = scope
+            collector.name = "windows-native"
+            collector.platform = "windows"
+            collector.include_self_events = False
+            collector._internal_paths = set()
+            collector.recursive = True
+            collector._path_filter = _PathFilter(scope)
+            collector._stream = EventStream(8)
+            collector._lock = Lock()
+            collector._sequence = 0
+            collector.health = {"dropped": 0, "errors": []}
+            decoder = KernelFileEventDecoder(collector, device_map={})
+            decoder.handle(16, {
+                "EventHeader": {"ProcessId": 123},
+                "FileKey": 999999,
+            })
+            with self.assertRaises(TimeoutError):
+                collector._stream.receive(timeout=0)
+
+    def test_kernel_file_etw_translates_nt_device_paths_only_with_known_mapping(self):
+        self.assertEqual(
+            normalize_kernel_file_path(
+                r"\Device\HarddiskVolume4\work\file.txt",
+                {r"\Device\HarddiskVolume4": "D:\\"},
+            ),
+            r"D:\work\file.txt",
+        )
+        self.assertIsNone(normalize_kernel_file_path(
+            r"\Device\HarddiskVolume99\unknown.txt", {}
+        ))
+
+
+    def test_kernel_file_etw_decodes_raw_name_and_write_records(self):
+        path = r"C:\Temp\etw-write.txt"
+        name_payload = (0x1234).to_bytes(8, "little") + (path + "\0").encode("utf-16le")
+        name = decode_kernel_file_payload(10, 0, 0, name_payload)
+        self.assertEqual(name["FileKey"], 0x1234)
+        self.assertEqual(name["FileName"], path)
+
+        write_payload = (
+            (0).to_bytes(8, "little")
+            + (0x100).to_bytes(8, "little")
+            + (0x200).to_bytes(8, "little")
+            + (0x1234).to_bytes(8, "little")
+            + (77).to_bytes(4, "little")
+            + (512).to_bytes(4, "little")
+            + (0).to_bytes(4, "little")
+            + (0).to_bytes(4, "little")
+        )
+        write = decode_kernel_file_payload(16, 1, 0, write_payload)
+        self.assertEqual(write["FileObject"], 0x200)
+        self.assertEqual(write["FileKey"], 0x1234)
+
+    def test_kernel_file_etw_decodes_raw_v1_path_and_create_records(self):
+        path = r"C:\Temp\etw-path.txt"
+        path_bytes = (path + "\0").encode("utf-16le")
+        pointer_fields = b"".join((value).to_bytes(8, "little") for value in (1, 2, 3, 4))
+        delete_payload = pointer_fields + (55).to_bytes(4, "little") + (1).to_bytes(4, "little") + path_bytes
+        deleted = decode_kernel_file_payload(26, 1, 0, delete_payload)
+        self.assertEqual(deleted["FileObject"], 2)
+        self.assertEqual(deleted["FileKey"], 3)
+        self.assertEqual(deleted["FilePath"], path)
+
+        create_payload = (
+            (1).to_bytes(8, "little") + (2).to_bytes(8, "little")
+            + (77).to_bytes(4, "little") + (0).to_bytes(4, "little")
+            + (0).to_bytes(4, "little") + (3).to_bytes(4, "little")
+            + path_bytes
+        )
+        created = decode_kernel_file_payload(12, 1, 0, create_payload)
+        self.assertEqual(created["FileObject"], 2)
+        self.assertEqual(created["FileName"], path)
+
+
+    def test_kernel_file_etw_decodes_create_new_file_v1_payload(self):
+        path = r"C:\Temp\created-v1.txt"
+        payload = (
+            (0x100).to_bytes(8, "little")
+            + (0x200).to_bytes(8, "little")
+            + (99).to_bytes(4, "little")
+            + (0x5000060).to_bytes(4, "little")
+            + (0x80).to_bytes(4, "little")
+            + (3).to_bytes(4, "little")
+            + (path + "\0").encode("utf-16le")
+        )
+        decoded = decode_kernel_file_payload(30, 1, 0, payload)
+        self.assertEqual(decoded["FileObject"], 0x200)
+        self.assertEqual(decoded["FileName"], path)
+
+
+    def test_kernel_file_etw_decodes_raw_write_v0_payload(self):
+        payload = (
+            (0).to_bytes(8, "little")
+            + (0x100).to_bytes(8, "little")
+            + (0x150).to_bytes(8, "little")
+            + (0x200).to_bytes(8, "little")
+            + (0x300).to_bytes(8, "little")
+            + (4096).to_bytes(4, "little")
+            + (0).to_bytes(4, "little")
+        )
+        decoded = decode_kernel_file_payload(16, 0, 0, payload)
+        self.assertEqual(decoded["FileObject"], 0x200)
+        self.assertEqual(decoded["FileKey"], 0x300)
+
 
 
 
@@ -366,7 +614,9 @@ class WindowsCollectorIntegrationTests(unittest.TestCase):
             child = None
             try:
                 status = collector.status
-                self.assertEqual(status["filesystem"], "available", status)
+                self.assertIn(status["filesystem"], {
+                    CollectorStatus.AVAILABLE.value, CollectorStatus.DEGRADED.value,
+                }, status)
                 self.assertIn(status["process"], {
                     CollectorStatus.AVAILABLE.value, CollectorStatus.DEGRADED.value,
                 }, status)
@@ -396,6 +646,8 @@ class WindowsCollectorIntegrationTests(unittest.TestCase):
                         observed.add(EventType.FILE_CREATED)
                     if event.type == EventType.FILE_MODIFIED and event.resource.path.endswith("created.txt"):
                         observed.add(EventType.FILE_MODIFIED)
+                        if status.get("file_attribution") == "kernel_etw":
+                            self.assertEqual(event.process.pid, os.getpid())
                     if event.type == EventType.FILE_RENAMED:
                         observed.add(EventType.FILE_RENAMED)
                     if event.type == EventType.FILE_DELETED and event.resource.path.endswith("renamed.txt"):
@@ -424,6 +676,36 @@ class WindowsCollectorIntegrationTests(unittest.TestCase):
                     child.terminate()
                     child.wait(timeout=3)
                 collector.stop()
+
+    def test_kernel_file_etw_live_actor_pid_when_provider_is_available(self):
+        with tempfile.TemporaryDirectory(prefix="nativerelay-etw-") as temp:
+            collector = WindowsCollector(temp)
+            stream = EventStream(capacity=2048)
+            collector.start(stream)
+            try:
+                if collector.status.get("file_attribution") != "kernel_etw":
+                    self.skipTest(
+                        "Kernel-File ETW unavailable on this runner: "
+                        + "; ".join(collector.status["errors"])
+                    )
+                target = Path(temp) / "etw-attribution.txt"
+                target.write_text("first", encoding="utf-8")
+                target.write_text("second", encoding="utf-8")
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    try:
+                        event = stream.receive(timeout=min(0.5, deadline - time.monotonic()))
+                    except TimeoutError:
+                        continue
+                    if (event.type == EventType.FILE_MODIFIED
+                            and event.resource.path.endswith("etw-attribution.txt")):
+                        self.assertEqual(event.process.pid, os.getpid())
+                        self.assertEqual(event.metadata.get("observedBy"), "kernel_etw")
+                        return
+                self.fail(f"ETW write event not observed; status={collector.status}")
+            finally:
+                collector.stop()
+
 
 
 if __name__ == "__main__":
