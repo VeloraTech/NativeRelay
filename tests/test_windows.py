@@ -46,6 +46,24 @@ class WindowsElevationHelperTests(unittest.TestCase):
 
 
 class WindowsElevationPolicyTests(unittest.TestCase):
+    def test_successful_elevation_clears_recovered_unelevated_wmi_errors(self):
+        collector = object.__new__(WindowsCollector)
+        collector.health = {
+            "errors": [
+                "WMI: #< CLIXML",
+                "WMI: Register-WmiEvent : Access denied",
+                "process: [WinError 5] Access is denied.",
+                "filesystem: unrelated diagnostic",
+            ]
+        }
+
+        collector._clear_recovered_wmi_startup_errors()
+
+        self.assertEqual(
+            collector.health["errors"],
+            ["filesystem: unrelated diagnostic"],
+        )
+
     def test_elevation_policy_can_disable_uac_prompt(self):
         with tempfile.TemporaryDirectory() as temp, patch(
             "collectors.windows.collector.platform.system", return_value="Windows"
