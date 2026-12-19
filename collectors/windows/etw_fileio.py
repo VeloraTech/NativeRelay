@@ -255,8 +255,24 @@ class KernelFileEventDecoder:
             "events": {}, "versions": {}, "unresolved": 0, "out_of_scope": 0,
             "emitted": {}, "out_of_scope_samples": [],
             "name_samples": [], "write_samples": [],
+            "scope_name_events": {}, "scope_name_samples": [],
+            "scope_write_events": {}, "scope_write_samples": [],
         }
         collector.health["etw_stats"] = self.stats
+
+    def _is_scope_path(self, path):
+        if not path:
+            return False
+        normalized = os.path.normcase(os.path.abspath(_canonicalize_path(path)))
+        return any(_is_within(normalized, alias) for alias in self.scope_aliases)
+
+    def _record_scope_sample(self, bucket, event_id, sample):
+        counts = self.stats[bucket + "_events"]
+        key = str(int(event_id))
+        counts[key] = counts.get(key, 0) + 1
+        samples = self.stats[bucket + "_samples"]
+        if len(samples) < 32:
+            samples.append(sample)
 
     def handle(self, event_id: int, record: dict) -> None:
         self.stats["events"][event_id] = self.stats["events"].get(event_id, 0) + 1
@@ -266,14 +282,17 @@ class KernelFileEventDecoder:
             raw_path = record.get("FileName") or record.get("OpenPath")
             path = self._resolve(raw_path)
             samples = self.stats["name_samples"]
+            sample = {
+                "event_id": int(event_id), "pid": pid,
+                "raw_path": str(raw_path) if raw_path else None,
+                "resolved_path": path,
+                "file_key": str(record.get("FileKey")) if record.get("FileKey") is not None else None,
+                "file_object": str(record.get("FileObject")) if record.get("FileObject") is not None else None,
+            }
             if len(samples) < 24:
-                samples.append({
-                    "event_id": int(event_id), "pid": pid,
-                    "raw_path": str(raw_path) if raw_path else None,
-                    "resolved_path": path,
-                    "file_key": str(record.get("FileKey")) if record.get("FileKey") is not None else None,
-                    "file_object": str(record.get("FileObject")) if record.get("FileObject") is not None else None,
-                })
+                samples.append(sample)
+            if self._is_scope_path(path):
+                self._record_scope_sample("scope_name", event_id, sample)
             if path:
                 if event_id == 10:
                     # NameCreate/NameDelete use FileKey in this provider's manifest.
@@ -331,14 +350,19 @@ class KernelFileEventDecoder:
                 path = self.file_object_paths[file_object]
                 matched_key = file_object
             samples = self.stats["write_samples"]
+            sample = {
+                "event_id": 16, "pid": pid,
+                "header_pid": int(header.get("ProcessId") or 0),
+                "issuing_thread_id": record.get("IssuingThreadId"),
+                "file_key": str(record.get("FileKey")) if record.get("FileKey") is not None else None,
+                "file_object": str(record.get("FileObject")) if record.get("FileObject") is not None else None,
+                "matched_key": str(matched_key) if matched_key is not None else None,
+                "resolved_path": path,
+            }
             if len(samples) < 24:
-                samples.append({
-                    "pid": pid,
-                    "file_key": str(record.get("FileKey")) if record.get("FileKey") is not None else None,
-                    "file_object": str(record.get("FileObject")) if record.get("FileObject") is not None else None,
-                    "matched_key": str(matched_key) if matched_key is not None else None,
-                    "resolved_path": path,
-                })
+                samples.append(sample)
+            if self._is_scope_path(path):
+                self._record_scope_sample("scope_write", event_id, sample)
             if path:
                 self._emit(EventType.FILE_MODIFIED, pid, path, event_id)
             return
@@ -357,6 +381,13 @@ class KernelFileEventDecoder:
             # created file. Writes can follow before a NameCreate/FileKey
             # record is observed, so seed the FileObject index here as well.
             path = self._resolve(record.get("FileName"))
+            if self._is_scope_path(path):
+                self._record_scope_sample("scope_name", event_id, {
+                    "event_id": int(event_id), "pid": pid,
+                    "raw_path": record.get("FileName"), "resolved_path": path,
+                    "file_key": str(record.get("FileKey")) if record.get("FileKey") is not None else None,
+                    "file_object": str(record.get("FileObject")) if record.get("FileObject") is not None else None,
+                })
             file_object = _as_key(record.get("FileObject"))
             if path and file_object is not None:
                 self.file_object_paths[file_object] = path
