@@ -1007,7 +1007,7 @@ class WindowsCollector(Collector):
                 return False
             return True
 
-    def _publish(self, event):
+    def _publish(self, event, *, etw_file_key=None):
         with self._lock:
             self._sequence += 1
             event = Event(
@@ -1017,12 +1017,16 @@ class WindowsCollector(Collector):
                 id=event.id, sequence=self._sequence,
             )
             stream = self._stream
-        if stream is None:
-            return False
-        published = stream.publish(event)
-        if not published:
-            self.health["dropped"] = stream.dropped
-        return published
+            if stream is None:
+                return False
+            published = stream.publish(event)
+            if published and etw_file_key is not None:
+                # Publish and mark the duplicate key under the same lock so a
+                # concurrent directory callback cannot slip between the two.
+                self._remember_etw_file_event(*etw_file_key)
+            elif not published:
+                self.health["dropped"] = stream.dropped
+            return published
 
     def _record_loss(self, reason, count):
         with self._lock:
