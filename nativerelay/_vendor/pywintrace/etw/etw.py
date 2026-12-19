@@ -267,6 +267,7 @@ class EventConsumer:
         self.process_thread = None
         self.logger_name = logger_name
         self.end_capture = threading.Event()
+        self.process_ready = threading.Event()
         self.event_callback = event_callback
         self.vfield_length = None
         self.index = 0
@@ -332,7 +333,10 @@ class EventConsumer:
 
         # For whatever reason, the restype is ignored
         self.trace_handle = et.TRACEHANDLE(self.trace_handle)
-        self.process_thread = threading.Thread(target=self._run, args=(self.trace_handle, self.end_capture))
+        self.process_thread = threading.Thread(
+            target=self._run,
+            args=(self.trace_handle, self.end_capture, self.process_ready),
+        )
         self.process_thread.daemon = True
         self.process_thread.start()
 
@@ -368,7 +372,7 @@ class EventConsumer:
         return flag
 
     @staticmethod
-    def _run(trace_handle, end_capture):
+    def _run(trace_handle, end_capture, ready_event=None):
         """
         Because ProcessTrace() blocks, this function is used to spin off new threads.
 
@@ -376,6 +380,8 @@ class EventConsumer:
         :param end_capture: A callback function which determines what should be done with the results.
         :return: Does not return a value.
         """
+        if ready_event is not None:
+            ready_event.set()
         while True:
             if tdh.ERROR_SUCCESS != et.ProcessTrace(ct.byref(trace_handle), 1, None, None):
                 end_capture.set()

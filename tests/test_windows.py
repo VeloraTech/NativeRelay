@@ -312,6 +312,51 @@ class WindowsCollectorUnitTests(unittest.TestCase):
             ])
             self.assertEqual([event.process.pid for event in events], [21, 22, 23])
 
+
+    def test_kernel_file_etw_correlates_rename_operation_with_new_name_event(self):
+        with tempfile.TemporaryDirectory() as temp:
+            scope = Path(temp).resolve()
+            collector = object.__new__(WindowsCollector)
+            collector.scope = scope
+            collector.name = "windows-native"
+            collector.platform = "windows"
+            collector.include_self_events = False
+            collector._internal_paths = set()
+            collector.recursive = True
+            collector._path_filter = _PathFilter(scope)
+            collector._stream = EventStream(8)
+            collector._lock = Lock()
+            collector._sequence = 0
+            collector.health = {"dropped": 0, "errors": []}
+            decoder = KernelFileEventDecoder(collector, device_map={})
+            key = 0x1234
+            old_path = str(scope / "before.txt")
+            new_path = str(scope / "after.txt")
+            decoder.handle(10, {
+                "EventHeader": {"ProcessId": 321}, "FileKey": key, "FileName": old_path,
+            })
+            decoder.handle(29, {
+                "EventHeader": {"ProcessId": 321}, "FileKey": key, "FileObject": 0x5678,
+            })
+            decoder.handle(10, {
+                "EventHeader": {"ProcessId": 321}, "FileKey": key, "FileName": new_path,
+            })
+            event = collector._stream.receive(timeout=0)
+            self.assertEqual(event.type, EventType.FILE_RENAMED)
+            self.assertEqual(event.process.pid, 321)
+            self.assertEqual(event.resource.path, new_path)
+
+    def test_kernel_file_etw_decodes_rename_v1_payload(self):
+        payload = (
+            (1).to_bytes(8, "little") + (2).to_bytes(8, "little")
+            + (3).to_bytes(8, "little") + (4).to_bytes(8, "little")
+            + (77).to_bytes(4, "little") + (10).to_bytes(4, "little")
+        )
+        decoded = decode_kernel_file_payload(29, 1, 0, payload)
+        self.assertEqual(decoded["FileObject"], 2)
+        self.assertEqual(decoded["FileKey"], 3)
+        self.assertEqual(decoded["InfoClass"], 10)
+
     def test_kernel_file_etw_does_not_invent_path_when_file_key_is_unknown(self):
         with tempfile.TemporaryDirectory() as temp:
             scope = Path(temp).resolve()

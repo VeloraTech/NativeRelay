@@ -15,7 +15,7 @@ from nativerelay.model import Event, EventType, Process, Resource
 
 KERNEL_FILE_PROVIDER = "{edd08927-9cc4-4e65-b970-c2560fb5c289}"
 KERNEL_FILE_KEYWORDS = 0x1FF0
-KERNEL_FILE_EVENT_IDS = (10, 11, 12, 14, 16, 26, 27, 30)
+KERNEL_FILE_EVENT_IDS = (10, 11, 12, 14, 16, 26, 27, 29, 30)
 
 
 def _as_key(value):
@@ -79,6 +79,12 @@ def decode_kernel_file_payload(event_id: int, version: int, header_flags: int, p
             raise ValueError(f"truncated Kernel-File pointer at offset {offset}")
         return int.from_bytes(payload[offset:end], "little")
 
+    def uint32(offset):
+        end = offset + 4
+        if offset < 0 or end > len(payload):
+            raise ValueError(f"truncated Kernel-File uint32 at offset {offset}")
+        return int.from_bytes(payload[offset:end], "little")
+
     def wide_string(offset):
         if offset < 0 or offset > len(payload):
             raise ValueError(f"truncated Kernel-File string at offset {offset}")
@@ -102,6 +108,16 @@ def decode_kernel_file_payload(event_id: int, version: int, header_flags: int, p
         if version >= 1:
             return {"FileObject": pointer(8 + p), "FileKey": pointer(8 + 2 * p)}
         return {"FileObject": pointer(8 + 2 * p), "FileKey": pointer(8 + 3 * p)}
+    if event_id == 29:
+        if version >= 1:
+            return {
+                "FileObject": pointer(p), "FileKey": pointer(2 * p),
+                "InfoClass": uint32(4 * p + 4),
+            }
+        return {
+            "FileObject": pointer(2 * p), "FileKey": pointer(3 * p),
+            "InfoClass": uint32(5 * p),
+        }
     if event_id in (26, 27):
         if version >= 1:
             return {
@@ -202,6 +218,7 @@ class KernelFileEventDecoder:
             os.path.normcase(_canonicalize_path(path)) for path in collector._internal_paths
         }
         self.file_paths: dict[object, str] = {}
+        self.pending_renames: set[object] = set()
         self.stats = {
             "events": {}, "versions": {}, "unresolved": 0, "out_of_scope": 0,
             "emitted": {}, "out_of_scope_samples": [],
@@ -226,6 +243,12 @@ class KernelFileEventDecoder:
                     "file_object": str(record.get("FileObject")) if record.get("FileObject") is not None else None,
                 })
             if path:
+                file_key = _as_key(record.get("FileKey"))
+                previous_path = self.file_paths.get(file_key) if file_key is not None else None
+                if (file_key is not None and file_key in self.pending_renames
+                        and previous_path and os.path.normcase(previous_path) != os.path.normcase(path)):
+                    self._emit(EventType.FILE_RENAMED, pid, path, event_id)
+                    self.pending_renames.discard(file_key)
                 for raw_key in (record.get("FileKey"), record.get("FileObject")):
                     key = _as_key(raw_key)
                     if key is not None:
@@ -237,8 +260,16 @@ class KernelFileEventDecoder:
             self._forget(record.get("FileKey"))
             return
         if event_id == 14:
-            self._forget(record.get("FileKey"))
-            self._forget(record.get("FileObject"))
+            for raw_key in (record.get("FileKey"), record.get("FileObject")):
+                key = _as_key(raw_key)
+                self._forget(raw_key)
+                if key is not None:
+                    self.pending_renames.discard(key)
+            return
+        if event_id == 29:
+            key = _as_key(record.get("FileKey"))
+            if key is not None and key in self.file_paths:
+                self.pending_renames.add(key)
             return
         if event_id == 16:
             path = None
@@ -368,6 +399,10 @@ class WindowsKernelFileIoSource:
         )
         try:
             self.trace.start()
+            consumer = getattr(self.trace, "consumer", None)
+            ready = getattr(consumer, "process_ready", None)
+            if ready is not None and not ready.wait(timeout=5):
+                raise TimeoutError("Kernel-File ETW consumer did not enter ProcessTrace")
         except Exception:
             self.stop()
             raise
