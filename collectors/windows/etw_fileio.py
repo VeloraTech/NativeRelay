@@ -429,12 +429,10 @@ class KernelFileEventDecoder:
             return
         if not collector.recursive and os.path.normcase(os.path.dirname(normalized)) != self.scope:
             return
-        if getattr(collector, "_directory_source_active", False):
-            # Directory notifications own event delivery. ETW contributes an
-            # actor PID only when its path correlation is unambiguous.
-            collector._remember_file_actor(normalized, pid)
-            self.stats["attributed"] = self.stats.get("attributed", 0) + 1
-            return
+        # Keep ETW's event-header PID attached only to the ETW observation.
+        # The directory watcher may suppress a later duplicate, but its own
+        # PID 0 notification is never enriched by temporal/path guessing.
+        collector._remember_etw_file_event(event_type, normalized)
         self.stats["emitted"][event_type.value] = self.stats["emitted"].get(event_type.value, 0) + 1
         collector._publish(Event(
             event_type, collector.platform, collector.name,
