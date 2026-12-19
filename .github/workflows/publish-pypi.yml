@@ -39,6 +39,7 @@ jobs:
           python - <<'PY'
           import ast
           import os
+          import re
           import tomllib
           from pathlib import Path
 

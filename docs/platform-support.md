@@ -29,10 +29,11 @@ NativeRelay normalizes the event interface across platforms, while platform-spec
 | Event stream bounded buffer | - | Implemented | In-process `queue.Queue` | None | Capacity configurable (default 1024); drops counted exactly; loss reported with sequence | Unit tests: `test_bounded_stream_and_timeout`, `test_linux_stream_drop_creates_sequence_gap_and_loss_report` |
 | Process argv collection | - | Implemented (Opt-in) | `/proc/<pid>/cmdline` read | `CAP_DAC_READ_SEARCH` (or root) | Opt-in via `--include-command`; may contain secrets; excluded by default | Unit tests verify command field present/absent |
 
-**Linux CI Verification:**
-- GitHub Actions: Ubuntu 22.04 & 24.04 (root) — CN_PROC process lifecycle + parent PID; fanotify open/modify attribution
-- WSL2: Linux 6.6.87 (root) — fanotify smoke test passed; CN_PROC unavailable (non-initial PID namespace)
-- Linux parser tests run in the cross-platform unit suite; Linux live tests run in the privileged Ubuntu CI matrix
+**Linux CI Verification (v0.5.2):**
+- GitHub Actions: Ubuntu 22.04 and 24.04 — live CN_PROC child start/exit and parent PID attribution passed on both runners.
+- GitHub Actions: fanotify initialized only in the directory-only fallback; the controlled scoped directory-open event was not delivered, so the live fanotify test explicitly skipped. Live fanotify attribution is not verified by CI.
+- Maintainer WSL2 Ubuntu 24.04: 38 Linux-specific tests ran; 36 passed and the two live kernel integration tests were skipped because CN_PROC subscription and fanotify event delivery were unavailable in that WSL environment.
+- Linux parser, broker protocol, peer identity, socket security, runtime and privacy tests passed in WSL2 and CI. See [platform validation](platform-validation.md) and [Linux support](linux-support.md) for exact evidence and the community test command.
 
 ## Windows (Phase 4 — Good-faith implementation; best effort)
 
@@ -74,8 +75,8 @@ Windows file-change detection always uses `ReadDirectoryChangesW` for scoped cre
 |---|---|---|---|
 | `process.started` | Implemented & Verified | Implemented (Best Effort) | Planned |
 | `process.exited` | Implemented & Verified | Implemented (Best Effort) | Planned |
-| `file.opened` | Implemented & Verified | Unsupported | Planned |
-| `file.modified` | Implemented & Verified | Implemented (Best Effort) | Planned |
+| `file.opened` | Implemented; live attribution unverified | Unsupported | Planned |
+| `file.modified` | Implemented; live attribution unverified | Implemented (Best Effort) | Planned |
 | `file.created` | Implemented (Best Effort) | Implemented (Best Effort) | Planned |
 | `file.deleted` | Implemented (Best Effort) | Implemented (Best Effort) | Planned |
 | `file.renamed` | Implemented (Best Effort) | Implemented (Best Effort) | Planned |

@@ -1,23 +1,25 @@
 # Platform validation record
 
-Last reviewed: 2026-12-18
+Last reviewed: 2026-12-19
 
 This document separates automated test results, maintainer-run smoke tests, and checks that could not be completed because the host environment did not expose the required kernel or desktop facilities. A blocked or skipped check is not a pass.
 
-## Summary
+## Current validation snapshot (v0.5.2)
 
 | Area | Result | Evidence and limits |
 |---|---|---|
-| Python/unit suite on maintainer's WSL2 environment | Passed | 238 tests, 0 failures/errors, 17 skipped. The 17 skips were 2 opt-in Linux live-kernel tests (the integration flag was not set) and 15 Windows-only tests. |
-| WSL2 host smoke suite | Partial | 4 checks passed; process lifecycle and filesystem event checks were blocked by WSL/kernel limitations. |
-| Linux CI unit suite | Passed | 238 tests, 0 failures/errors, 17 skipped on each Ubuntu runner. |
-| Linux CI host smoke suite | Partial | 5 checks passed; fanotify was blocked because initialization failed in the runner environment. |
-| Linux CI live CN_PROC integration | Passed | Controlled child process start/exit and parent PID were verified on Ubuntu 22.04 and 24.04. |
-| Linux CI live fanotify integration | Not verified | Fanotify initialized only in directory-only mode, but the runner delivered no scoped directory-open event. The test explicitly skipped this environment limitation; the workflow's green result must not be interpreted as a fanotify pass. |
-| Linux interactive broker authorization | Pending | WSL2 had no active logind session and no supported Polkit authentication agent. The broker correctly refused to start. |
-| Windows CI | Passed | Windows 2022 and 2025 test jobs passed; each ran 238 tests with 18 platform/environment skips. These are automated tests, not an interactive secure-desktop prompt test. |
-| Windows interactive token/raw broker smoke | Passed on PR revision | The maintainer reran both token and raw modes from the updated PR checkout in a native Windows user session after the smoke script import-path fix. Both commands completed successfully. Raw network identifiers are not included in this record. |
-| macOS broker | Unsupported | Native macOS broker IPC, Keychain storage, and OS-native consent are not implemented. |
+| Physical Windows 10 full suite | Passed | 268 tests, 0 failures/errors, 16 expected platform skips. |
+| Physical Windows 10 network identity smoke | Passed | Token-first mode and separately authorized raw-disclosure mode both completed. Sensitive raw values are not recorded. |
+| WSL2 Ubuntu 24.04 Linux-specific suite | Passed with environment skips | 38 tests, 0 failures/errors, 2 live-kernel integration tests skipped. The other 36 tests passed. |
+| WSL2 live CN_PROC process events | Blocked by environment | Kernel did not acknowledge the CN_PROC subscription in this WSL PID namespace. |
+| WSL2 live fanotify events | Blocked by environment | `fanotify_init` failed with EPERM; live filesystem attribution was not verified. |
+| Ubuntu 22.04/24.04 CI process integration | Passed | Controlled child start/exit and parent PID attribution passed on both hosted Ubuntu runners. |
+| Ubuntu 22.04/24.04 CI fanotify integration | Not verified | Both runners reached the directory-only fallback but did not deliver the scoped directory-open event; the test explicitly skipped. |
+| Linux broker protocol, peer identity, socket security, parser and runtime tests | Passed | Linux-specific WSL suite passed all non-live-kernel tests; Linux CI workflow also completed successfully on both Ubuntu versions. |
+| Linux interactive Polkit desktop authorization | Pending | WSL2 has no active logind session or supported Polkit agent; a native desktop session is still needed. |
+| macOS collector and broker | Unsupported | Native macOS event collection, Keychain storage and OS-native consent are not implemented. |
+
+The release is proceeding with these limits disclosed. A skipped test is not counted as a pass. In particular, live Linux fanotify filesystem-event attribution remains an open community-validation item.
 
 ## Maintainer's WSL2 results
 
@@ -46,9 +48,9 @@ These results do not show that the collector code failed. They show that the cur
 
 The Linux collector workflow ran on Ubuntu 22.04 and Ubuntu 24.04.
 
-- The platform-neutral/parser suite completed with 238 tests and 17 skips on each runner.
+- The platform-neutral/parser suite completed with 268 tests and 21 skips on each runner.
 - The WSL-compatible smoke suite passed peer identity, network identity collection, TCP/UDP loopback, private socket permissions, and process lifecycle on the CI host. Fanotify was blocked because `fanotify_init` could not initialize in that runner's environment.
-- The privileged live CN_PROC integration test passed on both Ubuntu versions.
+- The privileged live CN_PROC integration test passed on both Ubuntu versions, including controlled child start/exit and parent PID attribution.
 - The live fanotify integration test initialized the directory-only fallback but received no scoped directory-open event. It explicitly skipped with an environment-limitation message. Consequently, the workflow completed successfully, but live fanotify event attribution remains unverified by CI.
 
 The live integration test is being kept honest: advanced file-capable fanotify modes must deliver the expected open and modify events or fail; the limited directory-only fallback only checks a directory-open event and reports a skip if the host does not deliver it. A skip is not counted as verification.
@@ -80,3 +82,24 @@ Release scope: feature release following v0.4.0. The 82 commits since v0.4.0 add
 Do not describe Linux fanotify or Linux interactive Polkit authorization as fully verified until they pass on a real supported Linux desktop host. Windows native token/raw smoke verification is complete for the PR #39 revision; rerun it if the Windows broker or smoke-test implementation changes after this validation.
 
 The release can proceed with clearly documented platform limits if all release-critical automated checks pass and the Windows native smoke tests pass. macOS must remain explicitly unsupported until its broker and authorization path are implemented and tested.
+
+
+## Community Linux validation request for v0.5.2
+
+We are looking for testers using a **native Ubuntu Server or Ubuntu Desktop installation** (not WSL or a restricted container) to help verify live fanotify filesystem events.
+
+From a checkout of the release source, activate the project's virtual environment if used, then run this command from the repository root:
+
+```sh
+sudo env NATIVERELAY_LINUX_INTEGRATION=1 NATIVERELAY_LINUX_INTEGRATION_REQUIRED=1 "$(command -v python)" -m unittest discover -s tests -p test_linux_integration.py -v
+```
+
+The process test should report `ok`. For the filesystem test, a full file-capable fanotify mode should report `ok` after observing the scoped open and modify events. If the host only supports the directory-only fallback and cannot deliver the controlled directory-open event, the test will report a skip; please report that as **not verified**, not as a pass.
+
+When reporting results, include:
+- Ubuntu release and kernel version (`lsb_release -a` and `uname -a`).
+- Whether the command was run on bare metal or a VM.
+- The two test result lines and any capability/error messages.
+- Whether the command was run with sudo.
+
+Do not include raw IP/MAC addresses, private paths, usernames, or other sensitive machine details. Report results at [GitHub Issues](https://github.com/VeloraTech/NativeRelay/issues) with the title prefix `Linux fanotify validation:`.
