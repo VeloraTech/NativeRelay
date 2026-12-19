@@ -822,9 +822,9 @@ class WindowsCollectorIntegrationTests(unittest.TestCase):
                     except TimeoutError:
                         continue
                     if (event.type == EventType.FILE_MODIFIED
-                            and event.resource.path.endswith("etw-attribution.txt")):
+                            and event.resource.path.endswith("etw-attribution.txt")
+                            and event.metadata.get("observedBy") == "kernel_etw"):
                         self.assertEqual(event.process.pid, os.getpid())
-                        self.assertEqual(event.metadata.get("observedBy"), "kernel_etw")
                         return
                 self.fail(f"ETW write event not observed; status={collector.status}")
             finally:
