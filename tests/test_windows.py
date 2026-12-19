@@ -317,7 +317,7 @@ class WindowsCollectorUnitTests(unittest.TestCase):
             self.assertEqual(event.type, EventType.FILE_MODIFIED)
             self.assertEqual(event.resource.path, file_key_path)
 
-    def test_directory_notifications_use_recent_etw_actor(self):
+    def test_directory_notification_is_suppressed_after_matching_etw_event(self):
         with tempfile.TemporaryDirectory() as temp:
             scope = Path(temp).resolve()
             collector = object.__new__(WindowsCollector)
@@ -331,8 +331,7 @@ class WindowsCollectorUnitTests(unittest.TestCase):
             collector._stream = EventStream(8)
             collector._lock = Lock()
             collector._sequence = 0
-            collector._file_actor_cache = {}
-            collector._directory_source_active = True
+            collector._recent_etw_file_events = {}
             collector.health = {"dropped": 0, "errors": []}
             decoder = KernelFileEventDecoder(collector, device_map={})
             path = str(scope / "created.txt")
@@ -340,14 +339,16 @@ class WindowsCollectorUnitTests(unittest.TestCase):
                 "EventHeader": {"ProcessId": 4321},
                 "FileName": path,
             })
-            encoded = "created.txt".encode("utf-16le")
-            data = struct.pack("<III", 0, FILE_ACTION_ADDED, len(encoded)) + encoded
-            collector._parse_notifications(data)
             event = collector._stream.receive(timeout=0)
             self.assertEqual(event.type, EventType.FILE_CREATED)
             self.assertEqual(event.process.pid, 4321)
-            self.assertEqual(event.metadata.get("observedBy"), "read_directory_changes")
-            self.assertEqual(event.metadata.get("actorObservedBy"), "kernel_etw")
+            self.assertEqual(event.metadata.get("observedBy"), "kernel_etw")
+
+            encoded = "created.txt".encode("utf-16le")
+            data = struct.pack("<III", 0, FILE_ACTION_ADDED, len(encoded)) + encoded
+            collector._parse_notifications(data)
+            with self.assertRaises(TimeoutError):
+                collector._stream.receive(timeout=0)
 
     def test_kernel_file_etw_direct_create_delete_and_rename_paths(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -763,7 +764,7 @@ class WindowsCollectorIntegrationTests(unittest.TestCase):
                         observed.add(EventType.FILE_CREATED)
                     if event.type == EventType.FILE_MODIFIED and event.resource.path.endswith("created.txt"):
                         observed.add(EventType.FILE_MODIFIED)
-                        if event.metadata.get("actorObservedBy") == "kernel_etw":
+                        if event.metadata.get("observedBy") == "kernel_etw":
                             self.assertEqual(event.process.pid, os.getpid())
                         else:
                             self.assertEqual(event.process.pid, 0)
@@ -819,7 +820,7 @@ class WindowsCollectorIntegrationTests(unittest.TestCase):
                     if (event.type == EventType.FILE_MODIFIED
                             and event.resource.path.endswith("etw-attribution.txt")):
                         self.assertEqual(event.process.pid, os.getpid())
-                        self.assertEqual(event.metadata.get("actorObservedBy"), "kernel_etw")
+                        self.assertEqual(event.metadata.get("observedBy"), "kernel_etw")
                         return
                 self.fail(f"ETW write event not observed; status={collector.status}")
             finally:
