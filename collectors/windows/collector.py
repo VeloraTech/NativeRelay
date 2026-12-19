@@ -978,11 +978,14 @@ class WindowsCollector(Collector):
         key = os.path.normcase(os.path.abspath(os.fspath(path)))
         now = time.monotonic()
         with self._lock:
-            self._file_actor_cache[key] = (int(pid), now)
-            if len(self._file_actor_cache) > 8192:
+            cache = getattr(self, "_file_actor_cache", None)
+            if cache is None:
+                cache = self._file_actor_cache = {}
+            cache[key] = (int(pid), now)
+            if len(cache) > 8192:
                 cutoff = now - 5.0
                 self._file_actor_cache = {
-                    item_path: value for item_path, value in self._file_actor_cache.items()
+                    item_path: value for item_path, value in cache.items()
                     if value[1] >= cutoff
                 }
                 while len(self._file_actor_cache) > 8192:
@@ -992,12 +995,13 @@ class WindowsCollector(Collector):
         key = os.path.normcase(os.path.abspath(os.fspath(path)))
         now = time.monotonic()
         with self._lock:
-            cached = self._file_actor_cache.get(key)
+            cache = getattr(self, "_file_actor_cache", {})
+            cached = cache.get(key)
             if cached is None:
                 return 0
             pid, observed_at = cached
             if now - observed_at > 2.0:
-                self._file_actor_cache.pop(key, None)
+                cache.pop(key, None)
                 return 0
             return pid
 
