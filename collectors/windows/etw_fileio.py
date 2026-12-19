@@ -98,8 +98,16 @@ def decode_kernel_file_payload(event_id: int, version: int, header_flags: int, p
         return {"FileKey": pointer(0), "FileName": wide_string(p)}
     if event_id == 12:
         if version >= 1:
-            return {"FileObject": pointer(p), "FileName": wide_string(2 * p + 16)}
-        return {"FileObject": pointer(2 * p), "FileName": wide_string(3 * p + 12)}
+            return {
+                "FileObject": pointer(p),
+                "IssuingThreadId": uint32(2 * p),
+                "FileName": wide_string(2 * p + 16),
+            }
+        return {
+            "FileObject": pointer(2 * p),
+            "IssuingThreadId": pointer(p),
+            "FileName": wide_string(3 * p + 12),
+        }
     if event_id == 14:
         if version >= 1:
             return {"FileObject": pointer(p), "FileKey": pointer(2 * p)}
@@ -111,31 +119,47 @@ def decode_kernel_file_payload(event_id: int, version: int, header_flags: int, p
                 "FileKey": pointer(8 + 2 * p),
                 "IssuingThreadId": uint32(8 + 3 * p),
             }
-        return {"FileObject": pointer(8 + 2 * p), "FileKey": pointer(8 + 3 * p)}
+        return {
+            "FileObject": pointer(8 + 2 * p),
+            "FileKey": pointer(8 + 3 * p),
+            "IssuingThreadId": pointer(8 + p),
+        }
     if event_id == 29:
         if version >= 1:
             return {
                 "FileObject": pointer(p), "FileKey": pointer(2 * p),
+                "IssuingThreadId": uint32(4 * p),
                 "InfoClass": uint32(4 * p + 4),
             }
         return {
             "FileObject": pointer(2 * p), "FileKey": pointer(3 * p),
+            "IssuingThreadId": pointer(p),
             "InfoClass": uint32(5 * p),
         }
     if event_id in (26, 27):
         if version >= 1:
             return {
                 "FileObject": pointer(p), "FileKey": pointer(2 * p),
+                "IssuingThreadId": uint32(4 * p),
                 "FilePath": wide_string(4 * p + 8),
             }
         return {
             "FileObject": pointer(2 * p), "FileKey": pointer(3 * p),
+            "IssuingThreadId": pointer(p),
             "FilePath": wide_string(5 * p + 4),
         }
     if event_id == 30:
         if version >= 1:
-            return {"FileObject": pointer(p), "FileName": wide_string(2 * p + 16)}
-        return {"FileObject": pointer(2 * p), "FileName": wide_string(3 * p + 12)}
+            return {
+                "FileObject": pointer(p),
+                "IssuingThreadId": uint32(2 * p),
+                "FileName": wide_string(2 * p + 16),
+            }
+        return {
+            "FileObject": pointer(2 * p),
+            "IssuingThreadId": pointer(p),
+            "FileName": wide_string(3 * p + 12),
+        }
     return {}
 
 
@@ -227,7 +251,6 @@ class KernelFileEventDecoder:
         self.file_key_paths: dict[object, str] = {}
         self.file_object_paths: dict[object, str] = {}
         self.pending_renames: set[object] = set()
-        self.thread_pid_cache: dict[int, int] = {}
         self.stats = {
             "events": {}, "versions": {}, "unresolved": 0, "out_of_scope": 0,
             "emitted": {}, "out_of_scope_samples": [],
@@ -320,12 +343,18 @@ class KernelFileEventDecoder:
                 self._emit(EventType.FILE_MODIFIED, pid, path, event_id)
             return
         if event_id == 26:
+            if pid == 4:
+                pid = self._write_actor_pid(record.get("IssuingThreadId"))
             self._emit(EventType.FILE_DELETED, pid, record.get("FilePath"), event_id)
             return
         if event_id == 27:
+            if pid == 4:
+                pid = self._write_actor_pid(record.get("IssuingThreadId"))
             self._emit(EventType.FILE_RENAMED, pid, record.get("FilePath"), event_id)
             return
         if event_id == 30:
+            if pid == 4:
+                pid = self._write_actor_pid(record.get("IssuingThreadId"))
             self._emit(EventType.FILE_CREATED, pid, record.get("FileName"), event_id)
 
     def _write_actor_pid(self, raw_thread_id):
@@ -335,16 +364,9 @@ class KernelFileEventDecoder:
             return 0
         if thread_id <= 0:
             return 0
-        cached = self.thread_pid_cache.get(thread_id)
-        if cached is not None:
-            return cached
-        resolved = self._resolve_thread_pid(thread_id)
-        if resolved:
-            self.thread_pid_cache[thread_id] = resolved
-            if len(self.thread_pid_cache) > 8192:
-                self.thread_pid_cache.pop(next(iter(self.thread_pid_cache)))
-            return resolved
-        return 0
+        # Thread IDs can be reused. Resolve the live thread for this event
+        # instead of retaining a PID mapping beyond the thread's lifetime.
+        return int(self._resolve_thread_pid(thread_id) or 0)
 
     @staticmethod
     def _resolve_thread_pid(thread_id):
