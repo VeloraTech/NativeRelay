@@ -3,7 +3,7 @@
 
 NativeRelay is a local-first, embeddable operating-system observability layer for developer tools. It normalizes the event interface across platforms, while platform-specific collectors expose different capabilities and coverage.
 
-**Linux and Windows 10/11 have collectors with platform-specific coverage.** Windows process start/exit events use WMI trace notifications when permitted, otherwise a degraded Toolhelp snapshot fallback. Scoped recursive file create/modify/delete/rename detection uses `ReadDirectoryChangesW`; Kernel-File ETW supplements it with best-effort actor PID attribution when its path correlation succeeds. Events remain available with PID `0` when attribution is unavailable. Elevated WMI helper files are excluded from filesystem events by default; `nativerelay run --include-self-events` opts into seeing those internal files. File-open events are unsupported on Windows. macOS collector work is future work. NativeRelay reports native observations; it does not identify AI agents, infer file contents, or depend on AgentTrace.
+**Linux and Windows 10/11 have collectors with platform-specific coverage.** Windows process start/exit events use WMI trace notifications when permitted, otherwise a degraded Toolhelp snapshot fallback. Scoped recursive file create/modify/delete/rename detection uses `ReadDirectoryChangesW`; Kernel-File ETW independently emits actor-attributed events when its path correlation succeeds. ETW events retain their event-header PID, while directory-only notifications retain PID `0`. A directory duplicate is suppressed when the matching ETW event has already been emitted. Elevated WMI helper files are excluded from filesystem events by default; `nativerelay run --include-self-events` opts into seeing those internal files. File-open events are unsupported on Windows. macOS collector work is future work. NativeRelay reports native observations; it does not identify AI agents, infer file contents, or depend on AgentTrace.
 
 ## Phase 3 status
 
@@ -19,11 +19,13 @@ back to Toolhelp process snapshots every 200 ms; that best-effort fallback can
 miss short-lived processes. Process start events cover activity after collection
 starts, not processes already running. `ReadDirectoryChangesW` is always used
 as the scoped recursive file-change detector for create, modify, delete, and
-rename notifications. Kernel-File ETW runs alongside it and supplies best-effort
-actor PID enrichment when its FileKey/FileObject-to-path correlation succeeds.
-Otherwise the directory event is still delivered with `process.pid = 0`.
-Windows file-open events are unsupported. Notification-buffer overflows are
-reported as loss with an unknown count.
+rename notifications. Kernel-File ETW runs alongside it and independently emits
+an event with its event-header PID when FileKey/FileObject-to-path correlation
+succeeds. Directory notifications retain PID `0`; they are suppressed only
+when the matching ETW event has already been emitted. If the directory event
+arrives first, both observations may be delivered rather than guessing which
+process caused it. Windows file-open events are unsupported.
+Notification-buffer overflows are reported as loss with an unknown count.
 
 | Event | Linux status | Notes |
 |---|---|---|
@@ -145,7 +147,7 @@ A CI pass is not presented as physical-device validation.
 
 ## Project status
 
-NativeRelay 0.5.1 is a patch release following feature release v0.5.0. This release adds the hardware/resource API, token-first network identity API with separately authorized raw disclosure, Linux and Windows privacy broker integration, and expanded platform validation. Linux Phases 1–3 in the roadmap are marked complete. Linux CI on Ubuntu 22.04 and 24.04 verified CN_PROC process lifecycle; live fanotify event delivery remains unverified because the CI runner did not deliver the expected scoped event. The WSL2 smoke suite verified peer identity, network identity collection, loopback networking, and private socket permissions, while CN_PROC lifecycle, fanotify event delivery, and interactive Polkit authorization were blocked by WSL environment limitations. Windows Phase 4 remains best-effort: live integration passed on Windows 10 using the Toolhelp process-polling fallback and on Windows Server 2022/2025 CI. Native Windows token and separately authorized raw-disclosure smoke tests passed. WMI-backed process delivery and Windows 11 client behavior remain unverified. Windows file-change detection uses ReadDirectoryChangesW, with Kernel-File ETW supplying best-effort actor PID enrichment; unresolved actors remain PID 0. File-open events remain unsupported. macOS broker and collector support remain unsupported. Prerelease tags build and run tests without publishing to PyPI; stable `vX.Y.Z` tags publish to PyPI only after validation. Capabilities and coverage depend on OS facilities and permissions; use the runtime capability report and read the [platform support matrix](docs/platform-support.md). NativeRelay is best-effort observability, not complete audit coverage. See [the v0.5.1 release notes](RELEASE_NOTES_v0.5.1.md) for the release summary.
+NativeRelay 0.5.1 is a patch release following feature release v0.5.0. This release adds the hardware/resource API, token-first network identity API with separately authorized raw disclosure, Linux and Windows privacy broker integration, and expanded platform validation. Linux Phases 1–3 in the roadmap are marked complete. Linux CI on Ubuntu 22.04 and 24.04 verified CN_PROC process lifecycle; live fanotify event delivery remains unverified because the CI runner did not deliver the expected scoped event. The WSL2 smoke suite verified peer identity, network identity collection, loopback networking, and private socket permissions, while CN_PROC lifecycle, fanotify event delivery, and interactive Polkit authorization were blocked by WSL environment limitations. Windows Phase 4 remains best-effort: live integration passed on Windows 10 using the Toolhelp process-polling fallback and on Windows Server 2022/2025 CI. Native Windows token and separately authorized raw-disclosure smoke tests passed. WMI-backed process delivery and Windows 11 client behavior remain unverified. Windows file-change detection uses ReadDirectoryChangesW; Kernel-File ETW independently emits actor-attributed observations when correlation succeeds. Directory-only observations retain PID 0. File-open events remain unsupported. macOS broker and collector support remain unsupported. Prerelease tags build and run tests without publishing to PyPI; stable `vX.Y.Z` tags publish to PyPI only after validation. Capabilities and coverage depend on OS facilities and permissions; use the runtime capability report and read the [platform support matrix](docs/platform-support.md). NativeRelay is best-effort observability, not complete audit coverage. See [the v0.5.1 release notes](RELEASE_NOTES_v0.5.1.md) for the release summary.
 
 MIT licensed. No cloud service, account, network connection, or remote telemetry is required.
 
