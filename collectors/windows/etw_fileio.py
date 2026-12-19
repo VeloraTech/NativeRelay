@@ -203,8 +203,9 @@ class KernelFileEventDecoder:
         }
         self.file_paths: dict[object, str] = {}
         self.stats = {
-            "events": {}, "unresolved": 0, "out_of_scope": 0,
+            "events": {}, "versions": {}, "unresolved": 0, "out_of_scope": 0,
             "emitted": {}, "out_of_scope_samples": [],
+            "name_samples": [], "write_samples": [],
         }
         collector.health["etw_stats"] = self.stats
 
@@ -213,7 +214,17 @@ class KernelFileEventDecoder:
         header = record.get("EventHeader") or {}
         pid = int(header.get("ProcessId") or 0)
         if event_id in (10, 12):
-            path = self._resolve(record.get("FileName") or record.get("OpenPath"))
+            raw_path = record.get("FileName") or record.get("OpenPath")
+            path = self._resolve(raw_path)
+            samples = self.stats["name_samples"]
+            if len(samples) < 24:
+                samples.append({
+                    "event_id": int(event_id), "pid": pid,
+                    "raw_path": str(raw_path) if raw_path else None,
+                    "resolved_path": path,
+                    "file_key": str(record.get("FileKey")) if record.get("FileKey") is not None else None,
+                    "file_object": str(record.get("FileObject")) if record.get("FileObject") is not None else None,
+                })
             if path:
                 for raw_key in (record.get("FileKey"), record.get("FileObject")):
                     key = _as_key(raw_key)
@@ -231,11 +242,22 @@ class KernelFileEventDecoder:
             return
         if event_id == 16:
             path = None
+            matched_key = None
             for raw_key in (record.get("FileKey"), record.get("FileObject")):
                 key = _as_key(raw_key)
                 if key in self.file_paths:
                     path = self.file_paths[key]
+                    matched_key = key
                     break
+            samples = self.stats["write_samples"]
+            if len(samples) < 24:
+                samples.append({
+                    "pid": pid,
+                    "file_key": str(record.get("FileKey")) if record.get("FileKey") is not None else None,
+                    "file_object": str(record.get("FileObject")) if record.get("FileObject") is not None else None,
+                    "matched_key": str(matched_key) if matched_key is not None else None,
+                    "resolved_path": path,
+                })
             if path:
                 self._emit(EventType.FILE_MODIFIED, pid, path, event_id)
             return
@@ -356,9 +378,13 @@ class WindowsKernelFileIoSource:
             header = record.get("EventHeader") or {}
             descriptor = header.get("EventDescriptor") or {}
             raw_payload = record.get("UserData")
+            version = int(descriptor.get("Version") or 0)
+            versions = self.decoder.stats["versions"]
+            version_key = f"{int(event_id)}:{version}"
+            versions[version_key] = versions.get(version_key, 0) + 1
             if isinstance(raw_payload, (bytes, bytearray)):
                 record.update(decode_kernel_file_payload(
-                    int(event_id), int(descriptor.get("Version") or 0),
+                    int(event_id), version,
                     int(header.get("Flags") or 0), bytes(raw_payload),
                 ))
             self.decoder.handle(int(event_id), record)
