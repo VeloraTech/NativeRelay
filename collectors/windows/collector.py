@@ -196,11 +196,10 @@ class WindowsCollector(Collector):
         self._directory_handle = None
         self._directory_event = None
         self._etw_file_source = None
-        self._directory_source_active = False
-        self._file_actor_cache = {}
         self._active_overlapped = None
         self._last_losses = {}
         self._last_loss_generation = 0
+        self._recent_etw_file_events = {}
         self.health = {"process": "not_started", "filesystem": "not_started",
                        "filesystem_source": "not_started", "file_attribution": "unknown",
                        "dropped": 0, "errors": []}
@@ -260,8 +259,7 @@ class WindowsCollector(Collector):
         self._elevated_watcher = None
         self._process_mode = None
         self._etw_file_source = None
-        self._directory_source_active = False
-        self._file_actor_cache = {}
+        self._recent_etw_file_events = {}
         self.health = {"process": "not_started", "filesystem": "not_started",
                        "filesystem_source": "not_started", "file_attribution": "unknown",
                        "dropped": 0, "errors": []}
@@ -722,7 +720,6 @@ class WindowsCollector(Collector):
         directory_available = (
             self.health["filesystem"] == CollectorStatus.AVAILABLE.value
         )
-        self._directory_source_active = directory_available
 
         try:
             from collectors.windows.etw_fileio import WindowsKernelFileIoSource
@@ -960,50 +957,55 @@ class WindowsCollector(Collector):
                 }.get(action)
                 if mapped is not None:
                     event_type, metadata = mapped
-                    pid = self._file_actor_for_path(normalized_path)
-                    event_metadata = {"observedBy": "read_directory_changes", **metadata}
-                    if pid > 0:
-                        event_metadata["actorObservedBy"] = "kernel_etw"
-                    self._publish(Event(
-                        event_type, self.platform, self.name, Process(pid),
-                        Resource("file", str(path)), metadata=event_metadata,
-                    ))
+                    if self._has_recent_etw_file_event(event_type, normalized_path):
+                        # ETW already emitted this same observation with its
+                        # event-header PID. Do not publish the directory duplicate.
+                        pass
+                    else:
+                        event_metadata = {"observedBy": "read_directory_changes", **metadata}
+                        self._publish(Event(
+                            event_type, self.platform, self.name, Process(0),
+                            Resource("file", str(path)), metadata=event_metadata,
+                        ))
             if next_offset == 0:
                 return
             offset += next_offset
 
-    def _remember_file_actor(self, path, pid):
-        if pid <= 0:
-            return
-        key = os.path.normcase(os.path.abspath(os.fspath(path)))
+    def _remember_etw_file_event(self, event_type, path):
+        key = (
+            event_type.value,
+            os.path.normcase(os.path.abspath(os.fspath(path))),
+        )
         now = time.monotonic()
         with self._lock:
-            cache = getattr(self, "_file_actor_cache", None)
+            cache = getattr(self, "_recent_etw_file_events", None)
             if cache is None:
-                cache = self._file_actor_cache = {}
-            cache[key] = (int(pid), now)
+                cache = self._recent_etw_file_events = {}
+            cache[key] = now
             if len(cache) > 8192:
-                cutoff = now - 5.0
-                self._file_actor_cache = {
-                    item_path: value for item_path, value in cache.items()
-                    if value[1] >= cutoff
+                cutoff = now - 1.0
+                self._recent_etw_file_events = {
+                    item: observed_at for item, observed_at in cache.items()
+                    if observed_at >= cutoff
                 }
-                while len(self._file_actor_cache) > 8192:
-                    self._file_actor_cache.pop(next(iter(self._file_actor_cache)))
+                while len(self._recent_etw_file_events) > 8192:
+                    self._recent_etw_file_events.pop(next(iter(self._recent_etw_file_events)))
 
-    def _file_actor_for_path(self, path):
-        key = os.path.normcase(os.path.abspath(os.fspath(path)))
+    def _has_recent_etw_file_event(self, event_type, path):
+        key = (
+            event_type.value,
+            os.path.normcase(os.path.abspath(os.fspath(path))),
+        )
         now = time.monotonic()
         with self._lock:
-            cache = getattr(self, "_file_actor_cache", {})
-            cached = cache.get(key)
-            if cached is None:
-                return 0
-            pid, observed_at = cached
-            if now - observed_at > 2.0:
+            cache = getattr(self, "_recent_etw_file_events", {})
+            observed_at = cache.get(key)
+            if observed_at is None:
+                return False
+            if now - observed_at > 0.5:
                 cache.pop(key, None)
-                return 0
-            return pid
+                return False
+            return True
 
     def _publish(self, event):
         with self._lock:
