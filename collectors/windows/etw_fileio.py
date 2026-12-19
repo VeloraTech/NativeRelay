@@ -289,7 +289,7 @@ class KernelFileEventDecoder:
             return
         if event_id == 29:
             key = _as_key(record.get("FileKey"))
-            if key is not None and key in self.file_paths:
+            if key is not None and key in self.file_key_paths:
                 self.pending_renames.add(key)
             return
         if event_id == 16:
