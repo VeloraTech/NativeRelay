@@ -853,8 +853,67 @@ class WindowsCollectorIntegrationTests(unittest.TestCase):
                         + "; ".join(collector.status["errors"])
                     )
                 target = Path(temp) / "etw-attribution.txt"
-                target.write_text("first", encoding="utf-8")
-                target.write_text("second", encoding="utf-8")
+
+                # Exercise native Win32 file operations explicitly so this
+                # integration test does not depend on Python buffering.
+                kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+                create_file = kernel32.CreateFileW
+                create_file.argtypes = [
+                    ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32,
+                    ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
+                    ctypes.c_void_p,
+                ]
+                create_file.restype = ctypes.c_void_p
+                write_file = kernel32.WriteFile
+                write_file.argtypes = [
+                    ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32,
+                    ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p,
+                ]
+                write_file.restype = ctypes.c_int
+                set_file_pointer = kernel32.SetFilePointerEx
+                set_file_pointer.argtypes = [
+                    ctypes.c_void_p, ctypes.c_longlong,
+                    ctypes.POINTER(ctypes.c_longlong), ctypes.c_uint32,
+                ]
+                set_file_pointer.restype = ctypes.c_int
+                flush_file = kernel32.FlushFileBuffers
+                flush_file.argtypes = [ctypes.c_void_p]
+                flush_file.restype = ctypes.c_int
+                close_handle = kernel32.CloseHandle
+                close_handle.argtypes = [ctypes.c_void_p]
+                close_handle.restype = ctypes.c_int
+
+                handle = create_file(
+                    str(target), 0x40000000, 0x00000007, None, 2,
+                    0x00000080, None,
+                )
+                invalid_handle = ctypes.c_void_p(-1).value
+                self.assertNotIn(
+                    handle, (None, invalid_handle),
+                    f"CreateFileW failed: {ctypes.get_last_error()}",
+                )
+                try:
+                    for index, payload in enumerate((b"first", b"second")):
+                        if index:
+                            self.assertTrue(
+                                set_file_pointer(handle, 0, None, 0),
+                                f"SetFilePointerEx failed: {ctypes.get_last_error()}",
+                            )
+                        buffer = ctypes.create_string_buffer(payload)
+                        written = ctypes.c_uint32()
+                        self.assertTrue(
+                            write_file(handle, buffer, len(payload),
+                                       ctypes.byref(written), None),
+                            f"WriteFile failed: {ctypes.get_last_error()}",
+                        )
+                        self.assertEqual(written.value, len(payload))
+                    self.assertTrue(
+                        flush_file(handle),
+                        f"FlushFileBuffers failed: {ctypes.get_last_error()}",
+                    )
+                finally:
+                    close_handle(handle)
+
                 deadline = time.monotonic() + 10
                 while time.monotonic() < deadline:
                     try:
@@ -866,7 +925,10 @@ class WindowsCollectorIntegrationTests(unittest.TestCase):
                             and event.metadata.get("observedBy") == "kernel_etw"):
                         self.assertEqual(event.process.pid, os.getpid())
                         return
-                self.fail(f"ETW write event not observed; status={collector.status}")
+                self.fail(
+                    "ETW write event not observed for native Win32 WriteFile; "
+                    f"target={target}; status={collector.status}"
+                )
             finally:
                 collector.stop()
 
