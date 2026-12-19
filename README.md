@@ -3,7 +3,7 @@
 
 NativeRelay is a local-first, embeddable operating-system observability layer for developer tools. It normalizes the event interface across platforms, while platform-specific collectors expose different capabilities and coverage.
 
-**Linux and Windows 10/11 have collectors with platform-specific coverage.** Windows process start/exit events use WMI trace notifications when permitted, otherwise a degraded Toolhelp snapshot fallback; scoped recursive file create/modify/delete/rename events use `ReadDirectoryChangesW`, which cannot identify the responsible process. Elevated WMI helper files are excluded from filesystem events by default; `nativerelay run --include-self-events` opts into seeing those internal files. File-open events are unsupported on Windows. Windows file actor attribution remains unavailable until a process-aware kernel file-I/O source is implemented. macOS collector work is future work. NativeRelay reports native observations; it does not identify AI agents, infer file contents, or depend on AgentTrace.
+**Linux and Windows 10/11 have collectors with platform-specific coverage.** Windows process start/exit events use WMI trace notifications when permitted, otherwise a degraded Toolhelp snapshot fallback. Scoped recursive file create/modify/delete/rename detection uses `ReadDirectoryChangesW`; Kernel-File ETW supplements it with best-effort actor PID attribution when its path correlation succeeds. Events remain available with PID `0` when attribution is unavailable. Elevated WMI helper files are excluded from filesystem events by default; `nativerelay run --include-self-events` opts into seeing those internal files. File-open events are unsupported on Windows. macOS collector work is future work. NativeRelay reports native observations; it does not identify AI agents, infer file contents, or depend on AgentTrace.
 
 ## Phase 3 status
 
@@ -17,11 +17,13 @@ On Windows 10/11, WMI process trace notifications provide process start and stop
 events when policy permits. If WMI subscription is denied, NativeRelay falls
 back to Toolhelp process snapshots every 200 ms; that best-effort fallback can
 miss short-lived processes. Process start events cover activity after collection
-starts, not processes already running. `ReadDirectoryChangesW` reports recursive create,
-modify, delete, and rename notifications within the selected directory. Those
-file events have an unknown actor (`process.pid` is `0`); Windows file-open
-events are unsupported. Notification-buffer overflows are reported as loss
-with an unknown count.
+starts, not processes already running. `ReadDirectoryChangesW` is always used
+as the scoped recursive file-change detector for create, modify, delete, and
+rename notifications. Kernel-File ETW runs alongside it and supplies best-effort
+actor PID enrichment when its FileKey/FileObject-to-path correlation succeeds.
+Otherwise the directory event is still delivered with `process.pid = 0`.
+Windows file-open events are unsupported. Notification-buffer overflows are
+reported as loss with an unknown count.
 
 | Event | Linux status | Notes |
 |---|---|---|
@@ -143,11 +145,11 @@ A CI pass is not presented as physical-device validation.
 
 ## Project status
 
-NativeRelay 0.5.1 is a patch release following feature release v0.5.0. This release adds the hardware/resource API, token-first network identity API with separately authorized raw disclosure, Linux and Windows privacy broker integration, and expanded platform validation. Linux Phases 1–3 in the roadmap are marked complete. Linux CI on Ubuntu 22.04 and 24.04 verified CN_PROC process lifecycle; live fanotify event delivery remains unverified because the CI runner did not deliver the expected scoped event. The WSL2 smoke suite verified peer identity, network identity collection, loopback networking, and private socket permissions, while CN_PROC lifecycle, fanotify event delivery, and interactive Polkit authorization were blocked by WSL environment limitations. Windows Phase 4 remains best-effort: live integration passed on Windows 10 using the Toolhelp process-polling fallback and on Windows Server 2022/2025 CI. Native Windows token and separately authorized raw-disclosure smoke tests passed. WMI-backed process delivery and Windows 11 client behavior remain unverified. Windows file events prefer Kernel-File ETW process attribution; when ETW is unavailable, directory-notification fallback events use PID 0 and report degraded attribution. File-open events remain unsupported. macOS broker and collector support remain unsupported. Prerelease tags build and run tests without publishing to PyPI; stable `vX.Y.Z` tags publish to PyPI only after validation. Capabilities and coverage depend on OS facilities and permissions; use the runtime capability report and read the [platform support matrix](docs/platform-support.md). NativeRelay is best-effort observability, not complete audit coverage. See [the v0.5.1 release notes](RELEASE_NOTES_v0.5.1.md) for the release summary.
+NativeRelay 0.5.1 is a patch release following feature release v0.5.0. This release adds the hardware/resource API, token-first network identity API with separately authorized raw disclosure, Linux and Windows privacy broker integration, and expanded platform validation. Linux Phases 1–3 in the roadmap are marked complete. Linux CI on Ubuntu 22.04 and 24.04 verified CN_PROC process lifecycle; live fanotify event delivery remains unverified because the CI runner did not deliver the expected scoped event. The WSL2 smoke suite verified peer identity, network identity collection, loopback networking, and private socket permissions, while CN_PROC lifecycle, fanotify event delivery, and interactive Polkit authorization were blocked by WSL environment limitations. Windows Phase 4 remains best-effort: live integration passed on Windows 10 using the Toolhelp process-polling fallback and on Windows Server 2022/2025 CI. Native Windows token and separately authorized raw-disclosure smoke tests passed. WMI-backed process delivery and Windows 11 client behavior remain unverified. Windows file-change detection uses ReadDirectoryChangesW, with Kernel-File ETW supplying best-effort actor PID enrichment; unresolved actors remain PID 0. File-open events remain unsupported. macOS broker and collector support remain unsupported. Prerelease tags build and run tests without publishing to PyPI; stable `vX.Y.Z` tags publish to PyPI only after validation. Capabilities and coverage depend on OS facilities and permissions; use the runtime capability report and read the [platform support matrix](docs/platform-support.md). NativeRelay is best-effort observability, not complete audit coverage. See [the v0.5.1 release notes](RELEASE_NOTES_v0.5.1.md) for the release summary.
 
 MIT licensed. No cloud service, account, network connection, or remote telemetry is required.
 
 
 ### Windows file attribution
 
-On Windows, NativeRelay attempts real-time `Microsoft-Windows-Kernel-File` ETW collection to attribute file create, write, delete, and rename observations to the originating process PID. It correlates kernel FileKey/FileObject name records to paths and filters the resulting paths to the requested scope. This source requires permission to start and consume a real-time ETW session (administrator or Performance Log Users access). If ETW is unavailable, NativeRelay falls back to `ReadDirectoryChangesW`; those fallback events use PID 0 and the filesystem capability is reported as degraded. NativeRelay never guesses an actor PID.
+On Windows, `ReadDirectoryChangesW` is the authoritative scoped file-change detector for create, modify, delete, and rename notifications. NativeRelay also attempts real-time `Microsoft-Windows-Kernel-File` ETW collection. When ETW correlates a FileKey/FileObject identity to a path, its actor PID is cached and applied to the corresponding directory notification. If ETW is unavailable or cannot correlate a path, the notification is still delivered with PID 0. ETW requires permission to start and consume a real-time session (administrator or Performance Log Users access). NativeRelay never guesses an actor PID.
