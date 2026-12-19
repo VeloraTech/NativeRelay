@@ -149,9 +149,11 @@ class _PathFilter:
 class WindowsCollector(Collector):
     """Best-effort Windows process and scoped file activity collector.
 
-    Process lifecycle uses WMI notifications with Toolhelp fallback. File
-    activity prefers Kernel-File ETW for actor PIDs and falls back to
-    ReadDirectoryChangesW with PID 0 when ETW is unavailable.
+    Process lifecycle uses WMI notifications with Toolhelp fallback. Scoped
+    file-change detection always uses ReadDirectoryChangesW; Kernel-File ETW
+    independently emits actor-attributed events when path correlation succeeds.
+    Directory notifications retain PID 0 and are never assigned another
+    event's process identity.
     """
 
     name = "windows-native"
