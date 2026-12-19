@@ -353,9 +353,16 @@ class KernelFileEventDecoder:
             self._emit(EventType.FILE_RENAMED, pid, record.get("FilePath"), event_id)
             return
         if event_id == 30:
+            # CreateNewFile carries the first name and FileObject for a newly
+            # created file. Writes can follow before a NameCreate/FileKey
+            # record is observed, so seed the FileObject index here as well.
+            path = self._resolve(record.get("FileName"))
+            file_object = _as_key(record.get("FileObject"))
+            if path and file_object is not None:
+                self.file_object_paths[file_object] = path
             if pid == 4:
                 pid = self._write_actor_pid(record.get("IssuingThreadId"))
-            self._emit(EventType.FILE_CREATED, pid, record.get("FileName"), event_id)
+            self._emit(EventType.FILE_CREATED, pid, path, event_id)
 
     def _write_actor_pid(self, raw_thread_id):
         try:
