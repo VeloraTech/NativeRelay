@@ -350,6 +350,46 @@ class WindowsCollectorUnitTests(unittest.TestCase):
             with self.assertRaises(TimeoutError):
                 collector._stream.receive(timeout=0)
 
+    def test_kernel_file_etw_create_new_file_identity_correlates_subsequent_write(self):
+        with tempfile.TemporaryDirectory() as temp:
+            scope = Path(temp).resolve()
+            collector = object.__new__(WindowsCollector)
+            collector.scope = scope
+            collector.name = "windows-native"
+            collector.platform = "windows"
+            collector.include_self_events = False
+            collector._internal_paths = set()
+            collector.recursive = True
+            collector._path_filter = _PathFilter(scope)
+            collector._stream = EventStream(8)
+            collector._lock = Lock()
+            collector._sequence = 0
+            collector.health = {"dropped": 0, "errors": []}
+            decoder = KernelFileEventDecoder(collector, device_map={})
+            path = str(scope / "created-and-written.txt")
+
+            # Kernel-File event 30 (CreateNewFile) is the first event that
+            # exposes this new FileObject and its path on this event sequence.
+            decoder.handle(30, {
+                "EventHeader": {"ProcessId": 4321},
+                "FileObject": 0xABC,
+                "FileName": path,
+            })
+            decoder.handle(16, {
+                "EventHeader": {"ProcessId": 4321},
+                "FileObject": 0xABC,
+                "FileKey": 0xDEF,
+            })
+
+            created = collector._stream.receive(timeout=0)
+            modified = collector._stream.receive(timeout=0)
+            self.assertEqual(created.type, EventType.FILE_CREATED)
+            self.assertEqual(created.resource.path, path)
+            self.assertEqual(modified.type, EventType.FILE_MODIFIED)
+            self.assertEqual(modified.resource.path, path)
+            self.assertEqual(modified.process.pid, 4321)
+            self.assertEqual(modified.metadata["observedBy"], "kernel_etw")
+
     def test_kernel_file_etw_direct_create_delete_and_rename_paths(self):
         with tempfile.TemporaryDirectory() as temp:
             scope = Path(temp).resolve()
