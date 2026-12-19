@@ -221,7 +221,11 @@ class KernelFileEventDecoder:
         self.internal_paths = {
             os.path.normcase(_canonicalize_path(path)) for path in collector._internal_paths
         }
-        self.file_paths: dict[object, str] = {}
+        # FileKey and FileObject are distinct identity domains. Keep their
+        # path indexes separate so an equal numeric pointer cannot overwrite
+        # an unrelated open-file mapping.
+        self.file_key_paths: dict[object, str] = {}
+        self.file_object_paths: dict[object, str] = {}
         self.pending_renames: set[object] = set()
         self.thread_pid_cache: dict[int, int] = {}
         self.stats = {
@@ -248,28 +252,40 @@ class KernelFileEventDecoder:
                     "file_object": str(record.get("FileObject")) if record.get("FileObject") is not None else None,
                 })
             if path:
-                file_key = _as_key(record.get("FileKey"))
-                previous_path = self.file_paths.get(file_key) if file_key is not None else None
-                if (file_key is not None and file_key in self.pending_renames
-                        and previous_path and os.path.normcase(previous_path) != os.path.normcase(path)):
-                    self._emit(EventType.FILE_RENAMED, pid, path, event_id)
-                    self.pending_renames.discard(file_key)
-                for raw_key in (record.get("FileKey"), record.get("FileObject")):
-                    key = _as_key(raw_key)
-                    if key is not None:
-                        self.file_paths[key] = path
-                if len(self.file_paths) > 100000:
-                    self.file_paths.pop(next(iter(self.file_paths)))
+                if event_id == 10:
+                    # NameCreate/NameDelete use FileKey in this provider's manifest.
+                    file_key = _as_key(record.get("FileKey"))
+                    previous_path = (
+                        self.file_key_paths.get(file_key)
+                        if file_key is not None else None
+                    )
+                    if (file_key is not None and file_key in self.pending_renames
+                            and previous_path
+                            and os.path.normcase(previous_path) != os.path.normcase(path)):
+                        self._emit(EventType.FILE_RENAMED, pid, path, event_id)
+                        self.pending_renames.discard(file_key)
+                    if file_key is not None:
+                        self.file_key_paths[file_key] = path
+                else:
+                    # Create events identify the opened object, not the FileKey.
+                    file_object = _as_key(record.get("FileObject"))
+                    if file_object is not None:
+                        self.file_object_paths[file_object] = path
+                if (len(self.file_key_paths) + len(self.file_object_paths)) > 100000:
+                    if self.file_key_paths:
+                        self.file_key_paths.pop(next(iter(self.file_key_paths)))
+                    elif self.file_object_paths:
+                        self.file_object_paths.pop(next(iter(self.file_object_paths)))
             return
         if event_id == 11:
-            self._forget(record.get("FileKey"))
+            self._forget(record.get("FileKey"), self.file_key_paths)
             return
         if event_id == 14:
-            for raw_key in (record.get("FileKey"), record.get("FileObject")):
-                key = _as_key(raw_key)
-                self._forget(raw_key)
-                if key is not None:
-                    self.pending_renames.discard(key)
+            self._forget(record.get("FileKey"), self.file_key_paths)
+            self._forget(record.get("FileObject"), self.file_object_paths)
+            key = _as_key(record.get("FileKey"))
+            if key is not None:
+                self.pending_renames.discard(key)
             return
         if event_id == 29:
             key = _as_key(record.get("FileKey"))
@@ -283,12 +299,14 @@ class KernelFileEventDecoder:
                 pid = self._write_actor_pid(record.get("IssuingThreadId"))
             path = None
             matched_key = None
-            for raw_key in (record.get("FileKey"), record.get("FileObject")):
-                key = _as_key(raw_key)
-                if key in self.file_paths:
-                    path = self.file_paths[key]
-                    matched_key = key
-                    break
+            file_key = _as_key(record.get("FileKey"))
+            file_object = _as_key(record.get("FileObject"))
+            if file_key is not None and file_key in self.file_key_paths:
+                path = self.file_key_paths[file_key]
+                matched_key = file_key
+            elif file_object is not None and file_object in self.file_object_paths:
+                path = self.file_object_paths[file_object]
+                matched_key = file_object
             samples = self.stats["write_samples"]
             if len(samples) < 24:
                 samples.append({
@@ -350,10 +368,11 @@ class KernelFileEventDecoder:
         finally:
             close_handle(handle)
 
-    def _forget(self, raw_key):
+    @staticmethod
+    def _forget(raw_key, mapping):
         key = _as_key(raw_key)
         if key is not None:
-            self.file_paths.pop(key, None)
+            mapping.pop(key, None)
 
     def _resolve(self, raw_path):
         return normalize_kernel_file_path(raw_path, self.device_map)
@@ -409,6 +428,12 @@ class KernelFileEventDecoder:
         ):
             return
         if not collector.recursive and os.path.normcase(os.path.dirname(normalized)) != self.scope:
+            return
+        if getattr(collector, "_directory_source_active", False):
+            # Directory notifications own event delivery. ETW contributes an
+            # actor PID only when its path correlation is unambiguous.
+            collector._remember_file_actor(normalized, pid)
+            self.stats["attributed"] = self.stats.get("attributed", 0) + 1
             return
         self.stats["emitted"][event_type.value] = self.stats["emitted"].get(event_type.value, 0) + 1
         collector._publish(Event(
