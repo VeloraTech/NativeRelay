@@ -454,13 +454,15 @@ class KernelFileEventDecoder:
         # Keep ETW's event-header PID attached only to the ETW observation.
         # The directory watcher may suppress a later duplicate, but its own
         # PID 0 notification is never enriched by temporal/path guessing.
-        published = collector._publish(Event(
-            event_type, collector.platform, collector.name,
-            Process(pid=pid), Resource("file", str(candidate)),
-            metadata={"observedBy": "kernel_etw", "providerEventId": int(event_id)},
-        ))
+        published = collector._publish(
+            Event(
+                event_type, collector.platform, collector.name,
+                Process(pid=pid), Resource("file", str(candidate)),
+                metadata={"observedBy": "kernel_etw", "providerEventId": int(event_id)},
+            ),
+            etw_file_key=(event_type, normalized),
+        )
         if published:
-            collector._remember_etw_file_event(event_type, normalized)
             self.stats["emitted"][event_type.value] = self.stats["emitted"].get(event_type.value, 0) + 1
 
 
