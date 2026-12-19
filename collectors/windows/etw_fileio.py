@@ -202,7 +202,10 @@ class KernelFileEventDecoder:
             os.path.normcase(_canonicalize_path(path)) for path in collector._internal_paths
         }
         self.file_paths: dict[object, str] = {}
-        self.stats = {"events": {}, "unresolved": 0, "out_of_scope": 0, "emitted": {}}
+        self.stats = {
+            "events": {}, "unresolved": 0, "out_of_scope": 0,
+            "emitted": {}, "out_of_scope_samples": [],
+        }
         collector.health["etw_stats"] = self.stats
 
     def handle(self, event_id: int, record: dict) -> None:
@@ -273,6 +276,18 @@ class KernelFileEventDecoder:
         )
         if matched_scope is None:
             self.stats["out_of_scope"] += 1
+            # Keep only a small bounded sample so CI/runtime health can reveal
+            # path-translation and scope mismatches without flooding output.
+            samples = self.stats["out_of_scope_samples"]
+            if len(samples) < 12:
+                samples.append({
+                    "event_id": int(event_id),
+                    "pid": int(pid),
+                    "resolved_path": path,
+                    "normalized_path": normalized,
+                    "scope": self.scope,
+                    "scope_aliases": sorted(self.scope_aliases),
+                })
             return
         collector = self.collector
         if not collector.include_self_events and normalized in self.internal_paths:
