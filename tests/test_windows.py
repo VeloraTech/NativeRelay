@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 from types import SimpleNamespace
-from threading import Lock
+from threading import Event, Lock
 
 from collectors.windows.collector import (
     FILE_ACTION_ADDED,
@@ -20,6 +20,45 @@ from collectors.windows.collector import (
 from nativerelay.model import CollectorStatus, EventType
 from nativerelay.stream import EventStream
 from nativerelay.hardware.models import Availability, ThermalZone
+
+
+class WindowsElevationHelperTests(unittest.TestCase):
+    def test_elevated_wmi_script_quotes_temp_paths_and_keeps_command_opt_in(self):
+        from collectors.windows.elevation import _watcher_script
+
+        script = _watcher_script(
+            r"C:\Users\A'B\AppData\Local\Temp\events.jsonl",
+            r"C:\Users\A'B\AppData\Local\Temp\stop.flag",
+            include_command=False,
+        )
+        self.assertIn(r"'C:\Users\A''B\AppData\Local\Temp\events.jsonl'", script)
+        self.assertIn("$includeCommand = $false", script)
+        self.assertIn("Win32_ProcessStartTrace", script)
+        self.assertIn("Test-Path -LiteralPath $stopPath", script)
+        self.assertIn("(Get-Item -LiteralPath $stopPath).Length -gt 0", script)
+
+    def test_elevated_wmi_script_enables_command_query_only_when_requested(self):
+        from collectors.windows.elevation import _watcher_script
+
+        script = _watcher_script("events.jsonl", "stop.flag", include_command=True)
+        self.assertIn("$includeCommand = $true", script)
+        self.assertIn("Get-CimInstance -ClassName Win32_Process", script)
+
+
+class WindowsElevationPolicyTests(unittest.TestCase):
+    def test_elevation_policy_can_disable_uac_prompt(self):
+        with tempfile.TemporaryDirectory() as temp, patch(
+            "collectors.windows.collector.platform.system", return_value="Windows"
+        ):
+            collector = WindowsCollector(temp, elevation_policy="never")
+            self.assertEqual(collector.status["elevation_policy"], "never")
+
+    def test_invalid_elevation_policy_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp, patch(
+            "collectors.windows.collector.platform.system", return_value="Windows"
+        ):
+            with self.assertRaisesRegex(ValueError, "elevation_policy"):
+                WindowsCollector(temp, elevation_policy="automatic")
 
 
 class WindowsCollectorUnitTests(unittest.TestCase):
@@ -53,6 +92,28 @@ class WindowsCollectorUnitTests(unittest.TestCase):
             self.assertEqual(event.process.pid, 0)
             self.assertEqual(event.resource.path, str(scope / name))
             self.assertEqual(event.sequence, 1)
+
+    def test_wmi_access_is_denied_message_triggers_elevation_fallback(self):
+        collector = object.__new__(WindowsCollector)
+        collector._process = SimpleNamespace(
+            stderr=["Register-WmiEvent : Access is denied.\n"]
+        )
+        collector._stop = SimpleNamespace(is_set=lambda: False)
+        collector.health = {"errors": []}
+        failures = []
+        collector._failure = lambda source, exc: failures.append(
+            (source, getattr(exc, "winerror", None))
+        )
+        ready = Event()
+        with patch(
+            "collectors.windows.collector.ctypes.WinError",
+            side_effect=lambda code: SimpleNamespace(winerror=code),
+            create=True,
+        ):
+            collector._read_process_errors(ready)
+
+        self.assertTrue(ready.is_set())
+        self.assertEqual(failures, [("process", 5)])
 
     def test_process_trace_record_preserves_native_identity(self):
         collector = object.__new__(WindowsCollector)

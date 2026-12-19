@@ -42,6 +42,7 @@ def main(argv=None):
                          help="fnmatch pattern for paths to exclude (can be repeated)")
     observe.add_argument("--json", action="store_true", help="emit one JSON event per line")
     observe.add_argument("--include-command", action="store_true", help="include argv (may contain sensitive data)")
+    observe.add_argument("--no-elevation", action="store_true", help="skip the optional Windows UAC prompt and use Toolhelp fallback")
 
     capabilities = commands.add_parser("capabilities", help="show collector capabilities for a scope")
     capabilities.add_argument("--scope", required=True)
@@ -49,6 +50,7 @@ def main(argv=None):
                               help="fnmatch pattern for paths to include (can be repeated)")
     capabilities.add_argument("--exclude-paths", action="append", default=[], metavar="PATTERN",
                               help="fnmatch pattern for paths to exclude (can be repeated)")
+    capabilities.add_argument("--no-elevation", action="store_true", help="skip the optional Windows UAC prompt and use Toolhelp fallback")
 
     run = commands.add_parser("run", help="stream versioned JSONL records for machine consumers")
     run.add_argument("--format", choices=("json",), default="json", help="output format (currently: json/JSONL)")
@@ -58,6 +60,7 @@ def main(argv=None):
     run.add_argument("--exclude-paths", action="append", default=[], metavar="PATTERN",
                      help="fnmatch pattern for paths to exclude (can be repeated)")
     run.add_argument("--include-command", action="store_true", help="include argv (may contain sensitive data)")
+    run.add_argument("--elevate-process-monitoring", action="store_true", help="allow a Windows UAC prompt for isolated WMI process tracing")
 
     hardware = commands.add_parser("hardware", help="show hardware profile and resource snapshots")
     hardware.add_argument("--json", action="store_true", help="emit machine-readable JSON")
@@ -68,7 +71,8 @@ def main(argv=None):
         return _run_json(args.scope,
                          include_command=args.include_command,
                          include_paths=args.include_paths or None,
-                         exclude_paths=args.exclude_paths or None)
+                         exclude_paths=args.exclude_paths or None,
+                         elevation_policy="prompt" if args.elevate_process_monitoring else "never")
 
     if args.command == "hardware":
         return _hardware(args.json, args.watch)
@@ -80,6 +84,8 @@ def main(argv=None):
             include_command=getattr(args, "include_command", False),
             include_paths=getattr(args, "include_paths", None) or None,
             exclude_paths=getattr(args, "exclude_paths", None) or None,
+            **({"elevation_policy": "never" if getattr(args, "no_elevation", False) else "prompt"}
+               if platform.system() == "Windows" else {}),
         )
     except (OSError, ValueError) as exc:
         print(f"nativerelay: {exc}", file=sys.stderr)
@@ -246,7 +252,7 @@ def _print_human_snapshot(snapshot) -> None:
 
 
 def _run_json(scope, *, include_command=False, include_paths=None, exclude_paths=None,
-              collector_factory=None, stdout=None, stderr=None):
+              elevation_policy="never", collector_factory=None, stdout=None, stderr=None):
     """Run JSONL event streaming; injectable dependencies keep lifecycle testable."""
     output = stdout if stdout is not None else sys.stdout
     diagnostics = stderr if stderr is not None else sys.stderr
@@ -278,8 +284,11 @@ def _run_json(scope, *, include_command=False, include_paths=None, exclude_paths
         platform_name = _platform_id()
         factory = collector_factory or _platform_collector()
         try:
-            collector = factory(scope, include_command=include_command,
-                               include_paths=include_paths, exclude_paths=exclude_paths)
+            collector_kwargs = dict(include_command=include_command,
+                                    include_paths=include_paths, exclude_paths=exclude_paths)
+            if collector_factory is None and sys.platform == "win32" and LinuxCollector is None:
+                collector_kwargs["elevation_policy"] = elevation_policy
+            collector = factory(scope, **collector_kwargs)
         except Exception as exc:
             _diagnostic(diagnostics, f"collector initialization failed: {exc}")
             writer.control("nativerelay.status", state="failed", platform=platform_name,
