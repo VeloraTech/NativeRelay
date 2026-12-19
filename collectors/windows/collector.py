@@ -372,6 +372,14 @@ class WindowsCollector(Collector):
             "Windows WMI process start/stop trace subscription is active",
         )
 
+    def _clear_recovered_wmi_startup_errors(self):
+        """Remove diagnostics from the denied unelevated attempt after recovery."""
+        self.health["errors"] = [
+            message for message in self.health["errors"]
+            if not message.startswith("WMI: ")
+            and not message.startswith("process: [WinError 5]")
+        ]
+
     def _start_elevated_process_source(self):
         """Retry WMI tracing in a narrowly scoped UAC-elevated helper."""
         try:
@@ -407,6 +415,7 @@ class WindowsCollector(Collector):
             )
             return False
 
+        self._clear_recovered_wmi_startup_errors()
         self.health["process"] = CollectorStatus.AVAILABLE.value
         self._process_mode = "wmi-trace-elevated"
         self._elevated_active = True
