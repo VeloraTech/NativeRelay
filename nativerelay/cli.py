@@ -60,6 +60,8 @@ def main(argv=None):
     run.add_argument("--exclude-paths", action="append", default=[], metavar="PATTERN",
                      help="fnmatch pattern for paths to exclude (can be repeated)")
     run.add_argument("--include-command", action="store_true", help="include argv (may contain sensitive data)")
+    run.add_argument("--include-self-events", action="store_true",
+                     help="include NativeRelay's own internal event-log and helper-file activity")
     run.add_argument("--elevate-process-monitoring", action="store_true", help="allow a Windows UAC prompt for isolated WMI process tracing")
 
     hardware = commands.add_parser("hardware", help="show hardware profile and resource snapshots")
@@ -72,6 +74,7 @@ def main(argv=None):
                          include_command=args.include_command,
                          include_paths=args.include_paths or None,
                          exclude_paths=args.exclude_paths or None,
+                         include_self_events=args.include_self_events,
                          elevation_policy="prompt" if args.elevate_process_monitoring else "never")
 
     if args.command == "hardware":
@@ -252,7 +255,8 @@ def _print_human_snapshot(snapshot) -> None:
 
 
 def _run_json(scope, *, include_command=False, include_paths=None, exclude_paths=None,
-              elevation_policy="never", collector_factory=None, stdout=None, stderr=None):
+              include_self_events=False, elevation_policy="never",
+              collector_factory=None, stdout=None, stderr=None):
     """Run JSONL event streaming; injectable dependencies keep lifecycle testable."""
     output = stdout if stdout is not None else sys.stdout
     diagnostics = stderr if stderr is not None else sys.stderr
@@ -288,6 +292,7 @@ def _run_json(scope, *, include_command=False, include_paths=None, exclude_paths
                                     include_paths=include_paths, exclude_paths=exclude_paths)
             if collector_factory is None and sys.platform == "win32" and LinuxCollector is None:
                 collector_kwargs["elevation_policy"] = elevation_policy
+                collector_kwargs["include_self_events"] = include_self_events
             collector = factory(scope, **collector_kwargs)
         except Exception as exc:
             _diagnostic(diagnostics, f"collector initialization failed: {exc}")

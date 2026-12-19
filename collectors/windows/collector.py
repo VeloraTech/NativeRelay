@@ -147,17 +147,20 @@ class _PathFilter:
 
 
 class WindowsCollector(Collector):
-    """Best-effort Windows process and directory activity collector.
+    """Best-effort Windows process and scoped file activity collector.
 
-    Process lifecycle is delivered by Windows WMI trace notifications. File
-    activity uses ReadDirectoryChangesW and therefore has no actor PID and no
-    file-open event. PID 0 represents that unknown actor in the shared model.
+    Process lifecycle uses WMI notifications with Toolhelp fallback. Scoped
+    file-change detection always uses ReadDirectoryChangesW; Kernel-File ETW
+    independently emits actor-attributed events when path correlation succeeds.
+    Directory notifications retain PID 0 and are never assigned another
+    event's process identity.
     """
 
     name = "windows-native"
     platform = "windows"
 
     def __init__(self, scope: str, *, include_command: bool = False,
+                 include_self_events: bool = False,
                  include_paths: list[str] | None = None,
                  exclude_paths: list[str] | None = None,
                  recursive: bool = True,
@@ -168,6 +171,8 @@ class WindowsCollector(Collector):
         if not self.scope.is_dir():
             raise ValueError("scope must be an existing directory")
         self.include_command = include_command
+        self.include_self_events = bool(include_self_events)
+        self._internal_paths: set[str] = set()
         self.include_paths = include_paths or []
         self.exclude_paths = exclude_paths or []
         if elevation_policy not in ("prompt", "never"):
@@ -187,14 +192,18 @@ class WindowsCollector(Collector):
         self._process_startup_aborted = False
         self._process_mode = None
         self._process_snapshot = {}
+        self._process_metadata = {}
         self._toolhelp = None
         self._threads: list[threading.Thread] = []
         self._directory_handle = None
         self._directory_event = None
+        self._etw_file_source = None
         self._active_overlapped = None
         self._last_losses = {}
         self._last_loss_generation = 0
+        self._recent_etw_file_events = {}
         self.health = {"process": "not_started", "filesystem": "not_started",
+                       "filesystem_source": "not_started", "file_attribution": "unknown",
                        "dropped": 0, "errors": []}
         self._caps = self._initial_capabilities()
 
@@ -244,12 +253,17 @@ class WindowsCollector(Collector):
         self._last_losses = {}
         self._last_loss_generation = 0
         self._sequence = 0
+        self._process_metadata = {}
+        self._internal_paths.clear()
         self._process_startup_aborted = False
         self._elevated_startup_failed = False
         self._elevated_active = False
         self._elevated_watcher = None
         self._process_mode = None
+        self._etw_file_source = None
+        self._recent_etw_file_events = {}
         self.health = {"process": "not_started", "filesystem": "not_started",
+                       "filesystem_source": "not_started", "file_attribution": "unknown",
                        "dropped": 0, "errors": []}
         self._caps = self._initial_capabilities()
         self._start_process_source()
@@ -265,6 +279,12 @@ class WindowsCollector(Collector):
             self._elevated_watcher.stop()
             self._elevated_watcher = None
             self._elevated_active = False
+        if self._etw_file_source is not None:
+            try:
+                self._etw_file_source.stop()
+            except Exception as exc:
+                self.health["errors"].append(f"ETW shutdown: {exc}")
+            self._etw_file_source = None
         self._cancel_directory_io()
         for thread in self._threads:
             thread.join(timeout=5)
@@ -395,6 +415,11 @@ class WindowsCollector(Collector):
             return False
 
         self._elevated_watcher = watcher
+        if not self.include_self_events:
+            self._internal_paths.update(
+                os.path.normcase(os.path.abspath(os.fspath(path)))
+                for path in (watcher.output_path, watcher.stop_path)
+            )
         ready = threading.Event()
         reader = threading.Thread(
             target=self._read_elevated_process_events, args=(ready,),
@@ -649,11 +674,28 @@ class WindowsCollector(Collector):
         event_type = (EventType.PROCESS_STARTED if event_kind == "start"
                       else EventType.PROCESS_EXITED)
         pid = int(record["pid"])
-        parent_pid = int(record["parent_pid"])
+        parent_pid = int(record.get("parent_pid") or 0)
         process_name = str(record.get("process_name") or "")
         metadata = {}
-        if "session_id" in record:
-            metadata["sessionId"] = int(record["session_id"])
+        cached = getattr(self, "_process_metadata", {}).get(pid, {})
+        session_id = record.get("session_id")
+        if event_kind == "stop":
+            if parent_pid == 0 and cached.get("parent_pid") is not None:
+                parent_pid = cached["parent_pid"]
+            if not process_name:
+                process_name = cached.get("process_name") or ""
+            if (session_id is None or int(session_id) == 0) and cached.get("session_id") not in (None, 0):
+                session_id = cached["session_id"]
+        if session_id is not None:
+            metadata["sessionId"] = int(session_id)
+        if event_kind == "start":
+            self._process_metadata[pid] = {
+                "parent_pid": parent_pid if parent_pid > 0 else None,
+                "session_id": int(session_id) if session_id is not None else None,
+                "process_name": process_name or None,
+            }
+        elif event_kind == "stop":
+            self._process_metadata.pop(pid, None)
         if event_kind == "stop" and "exit_status" in record:
             metadata["exitStatus"] = int(record["exit_status"])
         command = None
@@ -668,6 +710,65 @@ class WindowsCollector(Collector):
         ))
 
     def _start_filesystem_source(self):
+        if os.name != "nt":
+            self._failure("filesystem", OSError("Windows file telemetry requires Windows"))
+            return
+
+        # Arm directory notifications first. ETW can start successfully while
+        # its file identity/name correlation is incomplete, so it must never
+        # be the only source responsible for detecting filesystem changes.
+        self.health["filesystem_source"] = "read_directory_changes"
+        self._start_directory_source()
+        directory_available = (
+            self.health["filesystem"] == CollectorStatus.AVAILABLE.value
+        )
+
+        try:
+            from collectors.windows.etw_fileio import WindowsKernelFileIoSource
+            source = WindowsKernelFileIoSource(self)
+            self._etw_file_source = source
+            source.start()
+        except Exception as exc:
+            self._etw_file_source = None
+            self.health["errors"].append(
+                f"Kernel-File ETW unavailable; file events use ReadDirectoryChangesW: {exc}"
+            )
+            self.health["file_attribution"] = "unknown"
+            if directory_available:
+                self.health["filesystem_source"] = "read_directory_changes"
+                self.health["filesystem"] = CollectorStatus.DEGRADED.value
+                self._set_status(
+                    (EventType.FILE_CREATED, EventType.FILE_MODIFIED,
+                     EventType.FILE_DELETED, EventType.FILE_RENAMED),
+                    CollectorStatus.DEGRADED,
+                    "ReadDirectoryChangesW detects scoped file changes; originating process IDs are unavailable",
+                    attribution="unknown",
+                )
+            return
+
+        self.health["file_attribution"] = "kernel_etw"
+        if directory_available:
+            self.health["filesystem"] = CollectorStatus.AVAILABLE.value
+            self.health["filesystem_source"] = "read_directory_changes+kernel_etw"
+            self._set_status(
+                (EventType.FILE_CREATED, EventType.FILE_MODIFIED,
+                 EventType.FILE_DELETED, EventType.FILE_RENAMED),
+                CollectorStatus.AVAILABLE,
+                "ReadDirectoryChangesW provides file-change coverage; Kernel-File ETW supplies best-effort actor attribution",
+                attribution="kernel_etw",
+            )
+        else:
+            self.health["filesystem"] = CollectorStatus.DEGRADED.value
+            self.health["filesystem_source"] = "kernel_etw"
+            self._set_status(
+                (EventType.FILE_CREATED, EventType.FILE_MODIFIED,
+                 EventType.FILE_DELETED, EventType.FILE_RENAMED),
+                CollectorStatus.DEGRADED,
+                "ReadDirectoryChangesW is unavailable; Kernel-File ETW is operating as best-effort coverage",
+                attribution="kernel_etw",
+            )
+
+    def _start_directory_source(self):
         if os.name != "nt":
             self._failure("filesystem", OSError("Windows directory notifications require Windows"))
             return
@@ -843,7 +944,12 @@ class WindowsCollector(Collector):
                 return
             name = data[name_start:name_end].decode("utf-16le", errors="replace")
             path = Path(os.path.abspath(os.path.join(self.scope, name)))
-            if self._path_filter.matches(path):
+            normalized_path = os.path.normcase(os.path.abspath(os.fspath(path)))
+            is_internal = (
+                not self.include_self_events
+                and normalized_path in getattr(self, "_internal_paths", set())
+            )
+            if not is_internal and self._path_filter.matches(path):
                 mapped = {
                     FILE_ACTION_ADDED: (EventType.FILE_CREATED, {}),
                     FILE_ACTION_REMOVED: (EventType.FILE_DELETED, {}),
@@ -853,15 +959,37 @@ class WindowsCollector(Collector):
                 }.get(action)
                 if mapped is not None:
                     event_type, metadata = mapped
-                    self._publish(Event(
-                        event_type, self.platform, self.name, Process(0),
-                        Resource("file", str(path)), metadata=metadata,
-                    ))
+                    if self._has_recent_etw_file_event(event_type, normalized_path):
+                        # ETW already emitted this same observation with its
+                        # event-header PID. Do not publish the directory duplicate.
+                        pass
+                    else:
+                        event_metadata = {"observedBy": "read_directory_changes", **metadata}
+                        self._publish(Event(
+                            event_type, self.platform, self.name, Process(0),
+                            Resource("file", str(path)), metadata=event_metadata,
+                        ))
             if next_offset == 0:
                 return
             offset += next_offset
 
-    def _publish(self, event):
+    def _has_recent_etw_file_event(self, event_type, path):
+        key = (
+            event_type.value,
+            os.path.normcase(os.path.abspath(os.fspath(path))),
+        )
+        now = time.monotonic()
+        with self._lock:
+            cache = getattr(self, "_recent_etw_file_events", {})
+            observed_at = cache.get(key)
+            if observed_at is None:
+                return False
+            if now - observed_at > 0.5:
+                cache.pop(key, None)
+                return False
+            return True
+
+    def _publish(self, event, *, etw_file_key=None):
         with self._lock:
             self._sequence += 1
             event = Event(
@@ -871,8 +999,33 @@ class WindowsCollector(Collector):
                 id=event.id, sequence=self._sequence,
             )
             stream = self._stream
-        if stream is not None and not stream.publish(event):
-            self.health["dropped"] = stream.dropped
+            if stream is None:
+                return False
+            published = stream.publish(event)
+            if published and etw_file_key is not None:
+                # Publish and mark the duplicate key under the same lock so a
+                # concurrent directory callback cannot slip between the two.
+                event_type, path = etw_file_key
+                key = (
+                    event_type.value,
+                    os.path.normcase(os.path.abspath(os.fspath(path))),
+                )
+                now = time.monotonic()
+                cache = getattr(self, "_recent_etw_file_events", None)
+                if cache is None:
+                    cache = self._recent_etw_file_events = {}
+                cache[key] = now
+                if len(cache) > 8192:
+                    cutoff = now - 1.0
+                    self._recent_etw_file_events = {
+                        item: observed_at for item, observed_at in cache.items()
+                        if observed_at >= cutoff
+                    }
+                    while len(self._recent_etw_file_events) > 8192:
+                        self._recent_etw_file_events.pop(next(iter(self._recent_etw_file_events)))
+            elif not published:
+                self.health["dropped"] = stream.dropped
+            return published
 
     def _record_loss(self, reason, count):
         with self._lock:
