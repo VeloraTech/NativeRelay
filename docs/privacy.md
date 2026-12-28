@@ -1,30 +1,28 @@
 # Privacy
 
-NativeRelay is local-first and has no network or cloud dependency. Collectors emit metadata only. They never read file contents, environment variable values, credentials, or secrets.
+NativeRelay runs locally. Core collection does not send telemetry to a cloud service.
 
-File paths, executable paths, PIDs, parent PIDs, and event times can still be sensitive. Process argv may contain tokens, passwords, or private paths. It is excluded by default; the Linux CLI requires explicit `--include-command` to read it from `/proc/<pid>/cmdline`. Consumers should keep event streams local and apply their own retention/access controls.
+## What events may contain
+
+Depending on the event and platform, records may include:
+
+- File and executable paths
+- Process IDs and parent process IDs
+- Event times
+- Process command-line details, when explicitly enabled
+
+NativeRelay does not read file contents, environment-variable values, credentials or secrets as part of ordinary process and file collection. Command-line details can contain sensitive values and are excluded by default.
+
+Applications that consume events are responsible for deciding what to store, display or share. Treat paths and process details as potentially sensitive.
 
 ## Network identity
 
-Network identity is a separate, opt-in API; it is never added to the ordinary hardware profile or event schema. Consumer-facing imports are provided by `nativerelay.privacy`: the preferred `request_network_identity_token_grant()` and `read_network_identity_tokens()` use the local consent broker and return pseudonyms only. Raw disclosure requires the separate `request_raw_network_identity_grant()` and `read_raw_network_identity()` flow. `NetworkIdentityVault` and `NetworkIdentityToken` provide the pseudonym primitives. Broker servers, grant managers, OS consent presenters and native collectors are internal implementation components and are not package-level consumer exports.
+Network identity is separate from ordinary event and hardware collection.
 
-Raw IP and MAC addresses are not part of the ordinary hardware profile. A consumer can revoke its own outstanding grant through the broker or rotate its protected HMAC key; rotation changes future pseudonyms but cannot recall values already disclosed to another party. NativeRelay's
-initial network-identity privacy primitives provide app-scoped HMAC-SHA-256
-pseudonyms through `nativerelay.privacy`; these are stable within an app namespace
-and are not reversible without the protected key. They are still linkable and
-must be treated as sensitive metadata.
+The preferred API returns pseudonymous tokens. Reading raw IP or MAC addresses requires a separate request and operating-system approval. A token grant does not authorize raw disclosure.
 
-The pseudonymization API requires an injected OS-protected `SecretStore`. No
-plaintext or in-memory production fallback is provided. The `network.identity.read` grant flow is brokered through the NativeRelay-owned
-host and OS-protected state. Linux uses Polkit authentication; Windows uses the
-Windows secure-desktop credential prompt. Raw network-interface collection is
-internal to the broker and can return values only after grant authorization,
-identity binding, scope validation and durable one-time-use accounting. See
-[Network Identity and Privacy](network-identity-privacy.md).
+The broker binds requests to the calling process and checks the requested scope. Grants can be revoked, and the token key can be rotated. Tokens can still be linkable within their application scope, so treat them as sensitive data.
 
+The Windows token and raw-disclosure flows have passed interactive testing on a native Windows session. Linux interactive Polkit validation still needs a supported desktop session. The macOS broker is not implemented.
 
-## Network identity platform verification
-
-The Windows interactive broker has been exercised successfully on a native Windows session in both modes. Token mode returned pseudonymous `nrid:v1:` identifiers; these are tokens, not raw IP/MAC addresses. The separate raw mode also completed successfully after its distinct Windows OS authorization was approved. Raw values are not included in logs or this documentation.
-
-Linux desktop authentication remains pending real-session validation. A WSL2 environment without an active logind session and registered Polkit agent is not a valid substitute for that test. macOS broker support is not yet implemented.
+See the [platform support](platform-support.md) page for current platform coverage. The detailed implementation is kept in the source code and tests rather than repeated here.

@@ -157,6 +157,7 @@ NativeRelay runs locally. It does not send telemetry to a hosted service. It rep
 - [Platform support](docs/platform-support.md)
 - [Installation](docs/installation.md)
 - [Privacy](docs/privacy.md)
+- [Hardware API](docs/hardware-contract.md)
 - [Roadmap](ROADMAP.md)
 - [Report a problem](https://github.com/VeloraTech/NativeRelay/issues)
 - [Contributing](CONTRIBUTING.md)
