@@ -6,11 +6,33 @@ backend-path = ["."]
 [project]
 name = "nativerelay"
 version = "0.5.2"
-description = "Local-first normalized native OS telemetry"
+description = "A local OS observation layer for developer tools"
+readme = "README.md"
 requires-python = ">=3.11"
 dependencies = []
+authors = [{ name = "VeloraTech [CoachLogic]" }]
+maintainers = [{ name = "VeloraTech [CoachLogic]" }]
+license = "MIT"
+keywords = ["system-observability", "operating-system", "telemetry", "process-monitoring", "filesystem"]
+
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: Microsoft :: Windows",
+]
 
 [project.scripts]
 nativerelay = "nativerelay.cli:main"
 nativerelay-broker = "nativerelay.privacy.broker_host:main"
 nativerelay-privacy = "nativerelay.privacy.runtime_cli:main"
+
+[project.urls]
+Homepage = "https://github.com/VeloraTech/NativeRelay"
+Repository = "https://github.com/VeloraTech/NativeRelay"
+Documentation = "https://github.com/VeloraTech/NativeRelay/tree/main/docs"
+Issues = "https://github.com/VeloraTech/NativeRelay/issues"
+Changelog = "https://github.com/VeloraTech/NativeRelay/releases"
