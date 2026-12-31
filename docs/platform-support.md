@@ -1,6 +1,6 @@
 # Platform support
 
-NativeRelay provides Linux and Windows event collectors. The two platforms do not expose identical events, so check capabilities on the machine where the application will run.
+NativeRelay provides Linux, Windows and initial macOS event collection. The platforms do not expose identical events, so check capabilities on the machine where the application will run.
 
 ## Process and file events
 
@@ -8,15 +8,17 @@ NativeRelay provides Linux and Windows event collectors. The two platforms do no
 |---|---|---|---|
 | Linux | Start and exit | Open, modify, create, delete and rename where the active fanotify mode supports them | Kernel settings, namespaces and permissions affect coverage. Live filesystem event validation is still incomplete on some test environments. |
 | Windows | Start and exit | Create, modify, delete and rename | File-open events are not supported. Directory notifications may have no process ID. ETW can provide separate actor-attributed observations when its path correlation succeeds. |
-| macOS | Not available | Not available | A NativeRelay event collector is future work. |
+| macOS | Not available | Create, modify, delete and rename observations via FSEvents | Recursive path notifications; actor PID and file-open events are unavailable. FSEvents can coalesce changes and reports loss flags. |
 
 Linux process lifecycle events have passed the Ubuntu 22.04 and 24.04 CI integration checks. Linux live filesystem delivery and attribution still need broader confirmation on native Linux systems. WSL and hosted runners do not always expose the required facilities.
 
-Windows collector tests have passed on Windows 10 and Windows Server 2022/2025. The maintainer's Windows 10 checks used the Toolhelp process fallback when WMI tracing was unavailable. A Windows 11 client has not yet been independently tested.
+Windows collector tests have passed on a physical Windows 10 Home build 19045 machine: 39/39 tests passed, including live Kernel-File ETW actor-PID attribution when run from Administrator PowerShell. Windows Server 2022/2025 CI also passes. A Windows 11 client has not yet been independently tested.
+
+The macOS FSEvents collector is implemented but has not yet been verified on a physical Mac. Process lifecycle monitoring is explicitly unsupported: Apple's Endpoint Security client entitlement must be approved for the distributed app, and the user must approve Full Disk Access. FSEvents does not provide actor PID attribution. See [macOS collection](macos-collection.md).
 
 ## Hardware information
 
-The separate hardware API has adapters for Windows and Linux. The macOS adapter is present, but macOS hardware collection has not been physically verified.
+The separate hardware API has adapters for Windows, Linux and macOS. The macOS adapter is present, but macOS hardware collection has not been physically verified.
 
 - Windows 10 hardware readings have been checked on a physical device.
 - Linux hardware code has automated test coverage; a separate physical Linux device check is still needed.
