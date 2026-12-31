@@ -18,6 +18,7 @@ from .hardware import get_hardware_profile, get_resource_snapshot
 from .stream import EventStream, StreamClosed
 
 LinuxCollector = None
+DarwinCollector = None
 
 EXIT_OK = 0
 EXIT_ARGUMENT_ERROR = 2
@@ -523,6 +524,9 @@ def _platform_collector():
     if sys.platform.startswith("linux"):
         from collectors.linux import LinuxCollector as linux_collector
         return linux_collector
+    if sys.platform == "darwin":
+        from collectors.macos import DarwinCollector as darwin_collector
+        return darwin_collector
     raise OSError(f"NativeRelay has no collector for {_platform_id()}")
 
 
