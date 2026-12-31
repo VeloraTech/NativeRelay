@@ -42,6 +42,14 @@ nativerelay capabilities --scope $scope
 nativerelay run --format json --scope $scope
 ```
 
+**macOS**
+
+```bash
+mkdir -p demo-workspace
+nativerelay capabilities --scope "$(pwd)/demo-workspace"
+nativerelay run --format json --scope "$(pwd)/demo-workspace"
+```
+
 Leave the last command running. In a second terminal, create, change, rename, and delete a file inside `demo-workspace`.
 
 **Linux**
@@ -94,6 +102,9 @@ if sys.platform == "win32":
 elif sys.platform.startswith("linux"):
     from collectors.linux import LinuxCollector
     collector = LinuxCollector(scope)
+elif sys.platform == "darwin":
+    from collectors.macos import DarwinCollector
+    collector = DarwinCollector(scope)
 else:
     raise SystemExit("NativeRelay currently has no collector for this platform.")
 
@@ -133,8 +144,8 @@ Your application receives normalized `Event` objects. It can decide what to log,
 
 ## What it can observe
 
-- **Process activity** — process start and exit observations.
-- **File activity** — supported file create, modify, delete, rename, and (on supported Linux configurations) open observations within a selected scope.
+- **Process activity** — process start and exit observations on Linux and Windows. macOS process events are not yet available.
+- **File activity** — supported file create, modify, delete, rename, and (on supported Linux configurations) open observations within a selected scope. macOS uses FSEvents and reports unknown actor PID.
 - **Machine information** — hardware profile and changing CPU, memory, disk, network, battery, and temperature readings where available.
 - **Network identity** — privacy-first identity APIs, with raw identifier disclosure handled separately and only through explicit authorization.
 
@@ -144,7 +155,7 @@ The exact coverage is platform-dependent. Check the runtime capability report in
 
 The goal is to make NativeRelay a reusable local observation layer that other applications can build on. A developer should be able to focus on the application they are building instead of repeatedly implementing and maintaining low-level collection for each operating system.
 
-The current collectors target Linux and Windows. macOS support is future work.
+Linux and Windows provide process and file collectors. macOS now has an FSEvents-based file-change collector; process lifecycle monitoring remains unavailable until an appropriately entitled Endpoint Security component is delivered. See [macOS collection](docs/macos-collection.md) for the exact limitations.
 
 ## Privacy and limits
 
