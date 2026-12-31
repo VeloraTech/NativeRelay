@@ -17,7 +17,7 @@ The collector uses the facilities available on that operating system. NativeRela
 ## Main parts
 
 - **Core:** event types, capability reports, and the in-process event stream.
-- **Collectors:** platform-specific code for process and file activity.
+- **Collectors:** platform-specific code for process and file activity. macOS currently uses FSEvents for path-based file changes; process collection requires a separately entitled Endpoint Security client.
 - **Hardware API:** separate calls for hardware details and changing resource readings.
 - **Privacy API:** optional network-identity access with separate approval for raw IP/MAC values.
 
