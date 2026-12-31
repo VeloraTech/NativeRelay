@@ -84,6 +84,7 @@ class _FSEventsSource:
         self._run_loop = None
         self._thread = None
         self._ready = threading.Event()
+        self._stop_requested = threading.Event()
         self._error = None
         self._started = False
         self._consumer = None
@@ -104,8 +105,8 @@ class _FSEventsSource:
         cf.CFRelease.restype = None
         cf.CFRunLoopGetCurrent.argtypes = []
         cf.CFRunLoopGetCurrent.restype = ctypes.c_void_p
-        cf.CFRunLoopRun.argtypes = []
-        cf.CFRunLoopRun.restype = ctypes.c_int
+        cf.CFRunLoopRunInMode.argtypes = [ctypes.c_void_p, ctypes.c_double, ctypes.c_bool]
+        cf.CFRunLoopRunInMode.restype = ctypes.c_int
         cf.CFRunLoopStop.argtypes = [ctypes.c_void_p]
         cf.CFRunLoopStop.restype = None
         cf.CFRunLoopWakeUp.argtypes = [ctypes.c_void_p]
@@ -189,7 +190,10 @@ class _FSEventsSource:
             return
         self._ready.set()
         try:
-            self._cf.CFRunLoopRun()
+            # A bounded run avoids a stop-before-run race and lets shutdown
+            # complete even if no filesystem event arrives to wake the loop.
+            while not self._stop_requested.is_set():
+                self._cf.CFRunLoopRunInMode(self._mode, 0.5, True)
         finally:
             self._release_stream()
 
@@ -210,6 +214,7 @@ class _FSEventsSource:
                 continue
 
     def stop(self):
+        self._stop_requested.set()
         run_loop = self._run_loop
         if run_loop:
             self._cf.CFRunLoopStop(run_loop)
