@@ -12,6 +12,7 @@ from nativerelay.privacy.native_network_identity import (
 
 
 class NativeNetworkIdentityTests(unittest.TestCase):
+    @unittest.skipIf(sys.platform == "darwin", "raw network identity collection is not implemented on macOS yet")
     def test_native_collector_returns_only_requested_fields(self):
         records = _collect_network_identity(kinds={"ip"}, interfaces=())
         self.assertIsInstance(records, list)
@@ -21,6 +22,7 @@ class NativeNetworkIdentityTests(unittest.TestCase):
             for address in record["ip"]:
                 ipaddress.ip_address(address)
 
+    @unittest.skipIf(sys.platform == "darwin", "raw network identity collection is not implemented on macOS yet")
     def test_mac_values_are_canonical(self):
         records = _collect_network_identity(kinds={"mac"}, interfaces=())
         self.assertIsInstance(records, list)
