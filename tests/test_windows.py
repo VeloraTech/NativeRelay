@@ -964,11 +964,24 @@ def test_windows_gpu_counter_aggregates_process_scoped_engine_instances():
     assert _WindowsGpuCounter._aggregate(values) == 55.0
 
 
+
+
+
 @unittest.skipUnless(platform.system() == "Windows", "Windows PDH counters require Windows")
-def test_windows_gpu_counter_clamps_engine_aggregation():
-    from nativerelay.hardware.platform.windows import _WindowsGpuCounter
-    values = [
-        ("pid_1_luid_0x00000000_0x00012345_phys_0_eng_0", 70.0),
-        ("pid_2_luid_0x00000000_0x00012345_phys_0_eng_0", 60.0),
-    ]
-    assert _WindowsGpuCounter._aggregate(values) == 100.0
+class WindowsGpuCounterTests(unittest.TestCase):
+    def test_aggregates_process_scoped_engine_instances(self):
+        from nativerelay.hardware.platform.windows import _WindowsGpuCounter
+        values = [
+            ("pid_1_luid_0x00000000_0x00012345_phys_0_eng_0", 25.0),
+            ("pid_2_luid_0x00000000_0x00012345_phys_0_eng_0", 30.0),
+            ("pid_1_luid_0x00000000_0x00012345_phys_0_eng_1", 40.0),
+        ]
+        self.assertEqual(_WindowsGpuCounter._aggregate(values), 55.0)
+
+    def test_clamps_engine_aggregation(self):
+        from nativerelay.hardware.platform.windows import _WindowsGpuCounter
+        values = [
+            ("pid_1_luid_0x00000000_0x00012345_phys_0_eng_0", 70.0),
+            ("pid_2_luid_0x00000000_0x00012345_phys_0_eng_0", 60.0),
+        ]
+        self.assertEqual(_WindowsGpuCounter._aggregate(values), 100.0)
