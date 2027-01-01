@@ -1,6 +1,6 @@
 # Hardware API
 
-The hardware API gives an application a local snapshot of the machine and readings that can change over time. It is separate from process and file events.
+The hardware API gives an application a local snapshot of the machine and readings that can change over time. It is separate from process and file events. Collection is read-only and does not require Endpoint Security.
 
 ## Get started
 
@@ -46,4 +46,4 @@ The watch command prints repeated resource snapshots. Use \`--json\` for machine
 
 Hardware collection is local. The hardware profile does not include serial numbers, usernames, MAC addresses or raw IP addresses. Network identity is a separate opt-in API; raw disclosure requires its own approval.
 
-Windows and Linux have hardware adapters. A macOS adapter exists, but its coverage has not been verified on a physical Mac. See [platform support](platform-support.md) for the current verification summary.
+Windows, Linux and macOS have hardware adapters. On macOS, CPU utilization is sampled through the native Mach host processor counters; the first sample establishes a baseline and therefore has no CPU percentage yet. Memory availability uses the page size reported by `vm_stat` rather than assuming 4 KiB pages. Battery state is read through `pmset`. Disk throughput, network throughput and temperature are currently reported as unsupported on macOS rather than being guessed. The adapter has automated tests but has not yet been verified on a physical Mac. See [platform support](platform-support.md) for the current verification summary.
