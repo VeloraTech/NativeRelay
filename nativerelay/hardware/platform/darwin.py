@@ -479,7 +479,7 @@ class DarwinHardwareAdapter(HardwareAdapter):
             return int(value) if value >= 0 else None
         if not isinstance(value, str):
             return None
-        match = re.search(r"(\\d+(?:\\.\\d+)?)\\s*(bytes?|kb|kib|mb|mib|gb|gib|tb|tib)\\b", value, re.IGNORECASE)
+        match = re.search(r"(\d+(?:\.\d+)?)\s*(bytes?|kb|kib|mb|mib|gb|gib|tb|tib)\b", value, re.IGNORECASE)
         if not match:
             return None
         amount = float(match.group(1))
@@ -512,9 +512,9 @@ class DarwinHardwareAdapter(HardwareAdapter):
                     availability=Availability.NOT_APPLICABLE,
                 )
             else:
-                pct_match = re.search(r"(\\d+(?:\\.\\d+)?)%;", output)
+                pct_match = re.search(r"(\d+(?:\.\d+)?)%;", output)
                 charge_pct = float(pct_match.group(1)) if pct_match else None
-                charging = bool(re.search(r";\\s*charging\\b", lower_output))
+                charging = bool(re.search(r";\s*charging\b", lower_output))
                 battery = BatteryInfo(
                     present=True,
                     charging=charging,
@@ -620,7 +620,7 @@ class DarwinHardwareAdapter(HardwareAdapter):
                         continue
                     name = item.get("_name") or item.get("spdisplays_display_name")
                     resolution = str(item.get("spdisplays_pixels") or item.get("spdisplays_resolution") or "")
-                    match = re.search(r"(\\d+)\\s*x\\s*(\\d+)", resolution, re.IGNORECASE)
+                    match = re.search(r"(\d+)\s*x\s*(\d+)", resolution, re.IGNORECASE)
                     width = int(match.group(1)) if match else None
                     height = int(match.group(2)) if match else None
                     if not name or not width or not height:
@@ -639,7 +639,7 @@ class DarwinHardwareAdapter(HardwareAdapter):
                     else:
                         display_type = DisplayType.EXTERNAL
                     refresh_raw = str(item.get("spdisplays_refresh_rate") or item.get("spdisplays_refreshrate") or "")
-                    refresh_match = re.search(r"(\\d+(?:\\.\\d+)?)", refresh_raw)
+                    refresh_match = re.search(r"(\d+(?:\.\d+)?)", refresh_raw)
                     refresh = float(refresh_match.group(1)) if refresh_match else None
                     displays.append(DisplayInfo(
                         id=identifier, type=display_type, width_px=width, height_px=height,
