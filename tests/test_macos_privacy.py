@@ -7,9 +7,9 @@ import unittest
 from unittest.mock import Mock, patch
 
 from nativerelay.privacy.macos_ipc import MacOSUnixBrokerServer
-from nativerelay.privacy.macos_peer_identity import MacOSUnixIdentityProvider
+from nativerelay.privacy.macos_peer_identity import MacOSUnixIdentityProvider, _PROC_BSDINFO
 from nativerelay.privacy.platform_consent import (
-    MacOSAuthorizationConsentPresenter, _PROC_BSDINFO,
+    MacOSAuthorizationConsentPresenter,
 )
 from nativerelay.privacy.grants import ConsumerIdentity, NetworkIdentityRequest
 from nativerelay.privacy.network_identity import NETWORK_IDENTITY_READ_PERMISSION
