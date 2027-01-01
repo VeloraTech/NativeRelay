@@ -261,3 +261,55 @@ def test_batteryless_mac_is_not_reported_as_a_battery(monkeypatch):
     assert power.battery is not None
     assert power.battery.present is False
     assert power.battery.availability == Availability.NOT_APPLICABLE
+
+
+
+def test_apple_thermal_state_mapping():
+    state = darwin.DarwinHardwareAdapter._map_thermal_state
+    assert state(0).value == "nominal"
+    assert state(1).value == "fair"
+    assert state(2).value == "serious"
+    assert state(3).value == "critical"
+    assert state(99).value == "unknown"
+
+
+def test_thermal_profile_reports_system_pressure_without_fabricating_temperature(monkeypatch):
+    from nativerelay.hardware.models import ThermalState
+
+    adapter = darwin.DarwinHardwareAdapter()
+    monkeypatch.setattr(adapter, "_collect_thermal_state", lambda: ThermalState.FAIR)
+
+    zones = adapter._collect_thermal()
+
+    assert len(zones) == 1
+    assert zones[0].id == "system"
+    assert zones[0].state == ThermalState.FAIR
+    assert zones[0].temperature_celsius is None
+    assert zones[0].availability == Availability.AVAILABLE
+
+
+def test_resource_snapshot_exposes_thermal_pressure_and_explicit_gpu_limit(monkeypatch):
+    from nativerelay.hardware.models import ThermalState
+
+    adapter = darwin.DarwinHardwareAdapter()
+    monkeypatch.setattr(
+        adapter, "_collect_memory",
+        lambda: MemoryInfo(total_bytes=1000, available_bytes=400, usage_percent=60.0),
+    )
+    monkeypatch.setattr(
+        adapter, "_collect_power",
+        lambda: PowerInfo(source=PowerSource.UNKNOWN, availability=Availability.UNAVAILABLE),
+    )
+    monkeypatch.setattr(adapter, "_collect_cpu_usage", lambda: 10.0)
+    monkeypatch.setattr(adapter, "_collect_disk_io", lambda: (None, None))
+    monkeypatch.setattr(adapter, "_collect_network_io", lambda: (None, None))
+    monkeypatch.setattr(adapter, "_collect_thermal_state", lambda: ThermalState.SERIOUS)
+
+    snapshot = adapter.get_resource_snapshot()
+
+    assert snapshot.thermal_state == ThermalState.SERIOUS
+    assert snapshot.metric_availability["thermal_state"] == Availability.AVAILABLE
+    assert snapshot.temperature_celsius is None
+    assert snapshot.metric_availability["temperature_celsius"] == Availability.UNSUPPORTED
+    assert snapshot.gpu_utilization_percent is None
+    assert snapshot.metric_availability["gpu_utilization_percent"] == Availability.UNSUPPORTED

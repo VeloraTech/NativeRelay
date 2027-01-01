@@ -70,6 +70,16 @@ class PowerSource(str, Enum):
     UNKNOWN = "unknown"
 
 
+class ThermalState(str, Enum):
+    """System thermal pressure reported by the operating system."""
+
+    NOMINAL = "nominal"
+    FAIR = "fair"
+    SERIOUS = "serious"
+    CRITICAL = "critical"
+    UNKNOWN = "unknown"
+
+
 @dataclass(frozen=True)
 class CollectionMetadata:
     """Metadata about how and when the hardware profile was collected."""
@@ -265,6 +275,7 @@ class ThermalZone:
     id: str
     temperature_celsius: float | None = None
     critical_celsius: float | None = None
+    state: ThermalState | None = None
     availability: Availability = Availability.AVAILABLE
 
     def __post_init__(self):
@@ -274,6 +285,8 @@ class ThermalZone:
             raise ValueError("thermal temperature_celsius must be a number or None")
         if self.critical_celsius is not None and not isinstance(self.critical_celsius, (int, float)):
             raise ValueError("thermal critical_celsius must be a number or None")
+        if self.state is not None and not isinstance(self.state, ThermalState):
+            object.__setattr__(self, "state", ThermalState(self.state))
         if not isinstance(self.availability, Availability):
             object.__setattr__(self, "availability", Availability(self.availability))
 
@@ -382,6 +395,8 @@ class ResourceSnapshot:
     battery_charge_percent: float | None = None
     battery_charging: bool | None = None
     temperature_celsius: float | None = None
+    thermal_state: ThermalState | None = None
+    gpu_utilization_percent: float | None = None
     availability: Availability = Availability.UNAVAILABLE
     metric_availability: dict[str, Availability] = field(default_factory=dict)
 
@@ -396,6 +411,7 @@ class ResourceSnapshot:
             ("cpu_usage_percent", self.cpu_usage_percent),
             ("memory_usage_percent", self.memory_usage_percent),
             ("battery_charge_percent", self.battery_charge_percent),
+            ("gpu_utilization_percent", self.gpu_utilization_percent),
         ):
             if value is not None and not 0 <= value <= 100:
                 raise ValueError(f"{name} must be 0-100 or None")
@@ -425,6 +441,8 @@ class ResourceSnapshot:
             "battery_charge_percent": self.battery_charge_percent,
             "battery_charging": self.battery_charging,
             "temperature_celsius": self.temperature_celsius,
+            "thermal_state": self.thermal_state,
+            "gpu_utilization_percent": self.gpu_utilization_percent,
         }
         supplied = dict(self.metric_availability or {})
         unknown = set(supplied) - set(metric_values)
@@ -486,6 +504,8 @@ class ResourceSnapshot:
             "battery_charge_percent": self.battery_charge_percent,
             "battery_charging": self.battery_charging,
             "temperature_celsius": self.temperature_celsius,
+            "thermal_state": self.thermal_state.value if self.thermal_state else None,
+            "gpu_utilization_percent": self.gpu_utilization_percent,
             "availability": self.availability.value,
             "metric_availability": {
                 name: status.value for name, status in self.metric_availability.items()

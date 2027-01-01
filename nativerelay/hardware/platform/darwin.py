@@ -32,6 +32,7 @@ from ..models import (
     StorageDevice,
     StorageType,
     ThermalZone,
+    ThermalState,
 )
 from .base import HardwareAdapter
 
@@ -75,6 +76,7 @@ class DarwinHardwareAdapter(HardwareAdapter):
         cpu_usage = self._collect_cpu_usage()
         disk_read, disk_write = self._collect_disk_io()
         network_recv, network_sent = self._collect_network_io()
+        thermal_state = self._collect_thermal_state()
         memory_used = (
             memory.total_bytes - memory.available_bytes
             if memory.available_bytes is not None and memory.total_bytes >= memory.available_bytes
@@ -115,10 +117,13 @@ class DarwinHardwareAdapter(HardwareAdapter):
                 Availability.NOT_APPLICABLE if power.battery and not power.battery.present else Availability.UNAVAILABLE
             ),
             "temperature_celsius": Availability.UNSUPPORTED,
+            "thermal_state": Availability.AVAILABLE if thermal_state is not None else Availability.UNAVAILABLE,
+            "gpu_utilization_percent": Availability.UNSUPPORTED,
         }
         values = (
             cpu_usage, memory_used, memory.usage_percent, battery_charge,
             battery_charging, disk_read, disk_write, network_recv, network_sent,
+            thermal_state,
         )
         overall = (
             Availability.AVAILABLE if any(value is not None for value in values)
@@ -138,6 +143,8 @@ class DarwinHardwareAdapter(HardwareAdapter):
             battery_charge_percent=battery_charge,
             battery_charging=battery_charging,
             temperature_celsius=None,
+            thermal_state=thermal_state,
+            gpu_utilization_percent=None,
             availability=overall,
             metric_availability=metric_availability,
         )
@@ -533,18 +540,65 @@ class DarwinHardwareAdapter(HardwareAdapter):
             ),
         )
 
-    def _collect_thermal(self):
-        # macOS thermal info via powermetrics requires sudo; use best-effort
-        zones = []
+    @staticmethod
+    def _map_thermal_state(raw: int) -> ThermalState:
+        """Map Apple's public NSProcessInfo thermal-state enum."""
+        return {
+            0: ThermalState.NOMINAL,
+            1: ThermalState.FAIR,
+            2: ThermalState.SERIOUS,
+            3: ThermalState.CRITICAL,
+        }.get(raw, ThermalState.UNKNOWN)
+
+    def _collect_thermal_state(self) -> ThermalState | None:
+        """Read system thermal pressure through Foundation's public API.
+
+        NSProcessInfo.thermalState is a system pressure classification, not a
+        temperature sensor. It is available without administrator privileges.
+        """
         try:
-            result = subprocess.run(["ioreg", "-r", "-n", "IOPlatformThermalProfile"],
-                                    capture_output=True, text=True, timeout=10)
-        except (OSError, subprocess.SubprocessError):
-            return tuple(zones)
-        if result.returncode != 0:
-            return tuple(zones)
-        # Best-effort: no direct temperature reading without admin
-        return tuple(zones)
+            foundation = ctypes.CDLL(
+                "/System/Library/Frameworks/Foundation.framework/Foundation"
+            )
+            objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+            objc.objc_getClass.argtypes = [ctypes.c_char_p]
+            objc.objc_getClass.restype = ctypes.c_void_p
+            objc.sel_registerName.argtypes = [ctypes.c_char_p]
+            objc.sel_registerName.restype = ctypes.c_void_p
+            message_address = ctypes.cast(objc.objc_msgSend, ctypes.c_void_p).value
+            if not message_address:
+                return None
+            send_object = ctypes.CFUNCTYPE(
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p
+            )(message_address)
+            send_integer = ctypes.CFUNCTYPE(
+                ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p
+            )(message_address)
+            process_info_class = objc.objc_getClass(b"NSProcessInfo")
+            process_info_selector = objc.sel_registerName(b"processInfo")
+            thermal_selector = objc.sel_registerName(b"thermalState")
+            if not process_info_class or not process_info_selector or not thermal_selector:
+                return None
+            process_info = send_object(process_info_class, process_info_selector)
+            if not process_info:
+                return None
+            raw_state = int(send_integer(process_info, thermal_selector))
+            return self._map_thermal_state(raw_state)
+        except (AttributeError, OSError, TypeError, ValueError):
+            return None
+
+    def _collect_thermal(self):
+        """Return Apple's system thermal-pressure state, not a fabricated °C value."""
+        state = self._collect_thermal_state()
+        if state is None:
+            return ()
+        return (ThermalZone(
+            id="system",
+            temperature_celsius=None,
+            critical_celsius=None,
+            state=state,
+            availability=Availability.AVAILABLE,
+        ),)
 
     def _collect_storage(self):
         """Enumerate whole disks using diskutil's structured plist output."""

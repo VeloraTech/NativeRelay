@@ -37,3 +37,10 @@ nativerelay capabilities --scope PATH
 The report describes what the current collector can provide. Permissions, OS versions, kernel settings and session setup can change the result.
 
 NativeRelay reports observations, not a guarantee that every system event will be captured. A successful CI run does not mean every event has been verified on every device.
+
+
+## macOS hardware telemetry notes
+
+- System thermal pressure is available through the public Foundation `NSProcessInfo.thermalState` API and does not require administrator privileges. It reports `nominal`, `fair`, `serious`, or `critical`; it is not a temperature in degrees.
+- Exact CPU/GPU temperatures and system-wide GPU utilization remain unsupported. NativeRelay does not rely on undocumented IOKit performance properties or privileged `powermetrics` collection.
+- GPU vendor/model and explicitly reported VRAM are identification/profile fields, not live utilization metrics.
