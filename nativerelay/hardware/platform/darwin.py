@@ -71,18 +71,59 @@ class DarwinHardwareAdapter(HardwareAdapter):
 
         memory = self._collect_memory()
         power = self._collect_power()
+        cpu_usage = self._collect_cpu_usage()
+        memory_used = (
+            memory.total_bytes - memory.available_bytes
+            if memory.available_bytes is not None and memory.total_bytes >= memory.available_bytes
+            else None
+        )
+        battery_charge = power.battery.charge_percent if power.battery else None
+        battery_charging = power.battery.charging if power.battery else None
+        metric_availability = {
+            "cpu_usage_percent": (
+                Availability.AVAILABLE if cpu_usage is not None else
+                Availability.INITIALIZING if self._cpu_sampler.has_baseline else
+                Availability.UNAVAILABLE
+            ),
+            "memory_usage_bytes": (
+                Availability.AVAILABLE if memory_used is not None else Availability.UNAVAILABLE
+            ),
+            "memory_usage_percent": (
+                Availability.AVAILABLE if memory.usage_percent is not None else Availability.UNAVAILABLE
+            ),
+            "disk_read_bytes_per_sec": Availability.UNSUPPORTED,
+            "disk_write_bytes_per_sec": Availability.UNSUPPORTED,
+            "network_sent_bytes_per_sec": Availability.UNSUPPORTED,
+            "network_recv_bytes_per_sec": Availability.UNSUPPORTED,
+            "battery_charge_percent": (
+                Availability.AVAILABLE if battery_charge is not None else
+                Availability.NOT_APPLICABLE if power.battery and not power.battery.present else
+                Availability.UNAVAILABLE
+            ),
+            "battery_charging": (
+                Availability.AVAILABLE if battery_charging is not None else
+                Availability.NOT_APPLICABLE if power.battery and not power.battery.present else
+                Availability.UNAVAILABLE
+            ),
+            "temperature_celsius": Availability.UNSUPPORTED,
+        }
+        values = (cpu_usage, memory_used, memory.usage_percent, battery_charge, battery_charging)
+        overall = Availability.AVAILABLE if any(value is not None for value in values) else Availability.UNAVAILABLE
+        if cpu_usage is None and self._cpu_sampler.has_baseline and overall == Availability.UNAVAILABLE:
+            overall = Availability.INITIALIZING
         return ResourceSnapshot(
-            cpu_usage_percent=None,
-            memory_usage_bytes=memory.available_bytes,
+            cpu_usage_percent=cpu_usage,
+            memory_usage_bytes=memory_used,
             memory_usage_percent=memory.usage_percent,
             disk_read_bytes_per_sec=None,
             disk_write_bytes_per_sec=None,
             network_sent_bytes_per_sec=None,
             network_recv_bytes_per_sec=None,
-            battery_charge_percent=power.battery.charge_percent if power and power.battery else None,
-            battery_charging=power.battery.charging if power and power.battery else None,
+            battery_charge_percent=battery_charge,
+            battery_charging=battery_charging,
             temperature_celsius=None,
-            availability=power.availability,
+            availability=overall,
+            metric_availability=metric_availability,
         )
 
     def _collect_cpu_usage(self) -> float | None:
