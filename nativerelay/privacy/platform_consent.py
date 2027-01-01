@@ -439,10 +439,91 @@ class WindowsSecureCredentialPresenter:
                 free(auth_buffer)
 
 
+
+class _AUTHORIZATION_ITEM(ctypes.Structure):
+    _fields_ = [("name", ctypes.c_char_p), ("valueLength", ctypes.c_uint32),
+                ("value", ctypes.c_void_p), ("flags", ctypes.c_uint32)]
+
+
+class _AUTHORIZATION_RIGHTS(ctypes.Structure):
+    _fields_ = [("count", ctypes.c_uint32), ("items", ctypes.POINTER(_AUTHORIZATION_ITEM))]
+
+
+class MacOSAuthorizationConsentPresenter:
+    """Use Apple's Security Agent for admin authentication; never handle passwords."""
+    _RIGHT = b"system.privilege.admin"
+
+    def __init__(self):
+        if sys.platform != "darwin":
+            raise OSError("macOS consent is available only on macOS")
+        self._security = None
+
+    def _load(self):
+        if self._security is None:
+            try:
+                lib = ctypes.CDLL("/System/Library/Frameworks/Security.framework/Security")
+                lib.AuthorizationCreate.argtypes = [ctypes.c_void_p, ctypes.c_void_p,
+                    ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p)]
+                lib.AuthorizationCreate.restype = ctypes.c_int32
+                lib.AuthorizationCopyRights.argtypes = [ctypes.c_void_p,
+                    ctypes.POINTER(_AUTHORIZATION_RIGHTS), ctypes.POINTER(_AUTHORIZATION_RIGHTS),
+                    ctypes.c_uint32, ctypes.c_void_p]
+                lib.AuthorizationCopyRights.restype = ctypes.c_int32
+                lib.AuthorizationFree.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+                lib.AuthorizationFree.restype = ctypes.c_int32
+                self._security = lib
+            except (AttributeError, OSError) as exc:
+                raise PlatformConsentUnavailable("macOS Authorization Services is unavailable") from exc
+        return self._security
+
+    def preflight(self):
+        self._load()
+
+    def present(self, identity: ConsumerIdentity, request: NetworkIdentityRequest) -> bool:
+        if sys.platform != "darwin" or identity.pid <= 0 or not identity.user_id.startswith("uid:"):
+            return False
+        try:
+            if int(identity.user_id.removeprefix("uid:")) != os.getuid():
+                return False
+        except (ValueError, AttributeError):
+            return False
+        if request.permission == NETWORK_IDENTITY_TOKEN_READ_PERMISSION:
+            level = "pseudonymous network identity tokens"
+        elif request.permission == NETWORK_IDENTITY_READ_PERMISSION:
+            level = "raw IP/MAC address disclosure"
+        else:
+            return False
+        prompt = (f"NativeRelay needs administrator authorization to grant {level} "
+                  f"to {identity.executable}. Data: {', '.join(sorted(request.kinds))}; "
+                  f"interfaces: {', '.join(sorted(request.interfaces)) or 'all'}; "
+                  f"duration: {request.ttl_seconds} seconds.").encode("utf-8")
+        prompt_buf = ctypes.create_string_buffer(prompt)
+        prompt_item = _AUTHORIZATION_ITEM(b"prompt", len(prompt),
+            ctypes.cast(prompt_buf, ctypes.c_void_p), 0)
+        env = _AUTHORIZATION_RIGHTS(1, ctypes.pointer(prompt_item))
+        right_item = _AUTHORIZATION_ITEM(self._RIGHT, 0, None, 0)
+        rights = _AUTHORIZATION_RIGHTS(1, ctypes.pointer(right_item))
+        lib = self._load()
+        auth = ctypes.c_void_p()
+        status = lib.AuthorizationCreate(None, None, 0, ctypes.byref(auth))
+        if status != 0 or not auth.value:
+            raise PlatformConsentUnavailable(f"AuthorizationCreate failed ({status})")
+        try:
+            # InteractionAllowed | ExtendRights | DestroyRights
+            status = lib.AuthorizationCopyRights(auth, ctypes.byref(rights),
+                ctypes.byref(env), 0x1 | 0x2 | 0x4, None)
+            return status == 0
+        finally:
+            lib.AuthorizationFree(auth, 0)
+
+
+
 def create_platform_consent_presenter():
     system = sys.platform
     if system == "win32":
         return WindowsSecureCredentialPresenter()
     if system.startswith("linux"):
         return PolkitConsentPresenter()
+    if system == "darwin":
+        return MacOSAuthorizationConsentPresenter()
     raise PlatformConsentUnavailable("platform-authenticated consent is not supported on this OS")

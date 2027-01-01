@@ -17,6 +17,7 @@ from .protected_state import ProtectedGrantStateStore
 from .secret_store import create_platform_secret_store
 from .linux_ipc import LinuxUnixBrokerServer
 from .windows_ipc import WindowsNamedPipeBrokerServer
+from .macos_ipc import MacOSUnixBrokerServer
 
 
 def _preflight_linux_peer_pidfd() -> None:
@@ -55,7 +56,9 @@ def _build_server():
         return LinuxUnixBrokerServer(presenter=presenter, state_store=state_store, secret_store=secret_store)
     if system == "Windows":
         return WindowsNamedPipeBrokerServer(presenter=presenter, state_store=state_store, secret_store=secret_store)
-    raise OSError("the network-identity broker supports Linux and Windows only")
+    if system == "Darwin":
+        return MacOSUnixBrokerServer(presenter=presenter, state_store=state_store, secret_store=secret_store)
+    raise OSError("the network-identity broker supports Linux, Windows, and macOS only")
 
 
 def main() -> int:
