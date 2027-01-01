@@ -41,5 +41,5 @@ def test_linux_hybrid_gpu_utilization_includes_nvidia_and_sysfs_devices(monkeypa
                         lambda name: "/usr/bin/nvidia-smi" if name == "nvidia-smi" else None)
     monkeypatch.setattr("nativerelay.hardware.platform.linux.subprocess.run",
                         lambda *args, **kwargs: SimpleNamespace(
-                            returncode=0, stdout="82\\n"))
+                            returncode=0, stdout="82\n"))
     assert adapter._collect_gpu_utilization() == 82.0
