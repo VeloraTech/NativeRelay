@@ -233,7 +233,7 @@ class DarwinHardwareAdapter(HardwareAdapter):
                 max_mhz = float(max_mhz_raw) / 1_000_000.0
             except ValueError:
                 pass
-        vendor = self._map_cpu_vendor(vendor_raw)
+        vendor = self._map_cpu_vendor(vendor_raw or brand)
         return CpuInfo(
             vendor=vendor,
             brand=brand,
