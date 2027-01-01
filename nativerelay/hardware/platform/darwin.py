@@ -166,7 +166,7 @@ class DarwinHardwareAdapter(HardwareAdapter):
                     for key, value in stats.items()
                 }
                 read_value = normalized.get("bytesread")
-                write_value = normalized.get("byteswritten")
+                write_value = normalized.get("byteswrite") or normalized.get("byteswritten")
                 if read_value is None:
                     read_value = normalized.get("bytesreadtotal")
                 if write_value is None:
