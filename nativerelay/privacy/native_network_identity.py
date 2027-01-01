@@ -9,6 +9,8 @@ import ipaddress
 import os
 import socket
 import sys
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Iterable
 
@@ -30,6 +32,8 @@ def _collect_network_identity(
         return _collect_linux(requested_kinds, selected)
     if sys.platform == "win32":
         return _collect_windows(requested_kinds, selected)
+    if sys.platform == "darwin":
+        return _collect_macos(requested_kinds, selected)
     raise NetworkIdentityCollectionError("native raw network identity is unsupported on this OS")
 
 
@@ -176,3 +180,65 @@ def _collect_windows(kinds: frozenset[str], selected: frozenset[str]) -> list[di
     if selected and not output:
         raise ValueError("no selected active interface was found")
     return output
+
+
+
+def _collect_macos(kinds: frozenset[str], selected: frozenset[str]) -> list[dict[str, object]]:
+    """Read macOS interface identities with a fixed-argument, shell-free ifconfig call."""
+    known = {name for _index, name in socket.if_nameindex()}
+    if selected and not selected.issubset(known):
+        raise ValueError("requested interface does not exist")
+    executable = "/sbin/ifconfig"
+    if not os.path.exists(executable):
+        executable = shutil.which("ifconfig") or ""
+    if not executable:
+        raise NetworkIdentityCollectionError("macOS ifconfig is unavailable")
+    try:
+        result = subprocess.run([executable, "-a"], stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, timeout=10, check=False,
+            env={"PATH": "/sbin:/usr/sbin:/bin:/usr/bin", "LC_ALL": "C"})
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise NetworkIdentityCollectionError("macOS interface enumeration failed") from exc
+    if result.returncode != 0:
+        raise NetworkIdentityCollectionError("macOS interface enumeration failed")
+    output, current = {}, None
+    for line in result.stdout.splitlines():
+        if line and not line[0].isspace() and ":" in line:
+            name = line.split(":", 1)[0].strip()
+            current = name if name in known and (not selected or name in selected) else None
+            if current:
+                output.setdefault(current, {"interface": current})
+            continue
+        if current is None:
+            continue
+        value = line.strip()
+        if "mac" in kinds and value.startswith("ether "):
+            candidate = value.split()[1].lower()
+            if len(candidate) == 17 and candidate.count(":") == 5:
+                output[current]["mac"] = candidate
+        if "ip" not in kinds:
+            continue
+        address = None
+        if value.startswith("inet "):
+            parts = value.split(); address = parts[1] if len(parts) > 1 else None
+        elif value.startswith("inet6 "):
+            parts = value.split(); address = parts[1].split("%", 1)[0] if len(parts) > 1 else None
+        if not address or any(flag in value.casefold() for flag in
+                              ("tentative", "duplicated", "detached", "unspecified")):
+            continue
+        try:
+            parsed = ipaddress.ip_address(address)
+        except ValueError:
+            continue
+        if not parsed.is_unspecified and not parsed.is_multicast:
+            output[current].setdefault("ip", []).append(str(parsed))
+    records = []
+    for name in sorted(output):
+        record = output[name]
+        if "ip" in record:
+            record["ip"] = sorted(set(record["ip"]))
+        if any(kind in record for kind in kinds):
+            records.append(record)
+    if selected and not records:
+        raise ValueError("no selected interface with requested identity data was found")
+    return records

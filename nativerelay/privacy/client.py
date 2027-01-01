@@ -37,6 +37,51 @@ def _linux_socket_path() -> str:
     return os.path.join(runtime, "nativerelay", "broker.sock")
 
 
+def _macos_socket_path() -> str:
+    return str(Path.home() / "Library" / "Caches" / "NativeRelay" / "broker.sock")
+
+def _macos_broker_reachable(path: str) -> bool:
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+            probe.settimeout(0.25); probe.connect(path)
+        return True
+    except OSError:
+        return False
+
+def _start_macos_broker(path: str) -> None:
+    log_dir = Path.home() / "Library" / "Logs" / "NativeRelay"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_path = log_dir / "privacy-broker.log"
+    try:
+        with log_path.open("a", encoding="utf-8") as log:
+            subprocess.Popen([sys.executable, "-m", "nativerelay.privacy.broker_host"],
+                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                close_fds=True, start_new_session=True)
+    except OSError as exc:
+        raise BrokerClientError(f"could not auto-start macOS broker ({type(exc).__name__})") from exc
+    for _ in range(80):
+        if _macos_broker_reachable(path):
+            return
+        time.sleep(0.1)
+    raise BrokerClientError(f"macOS broker did not become ready; inspect {log_path}")
+
+def _exchange_macos(payload: bytes) -> bytes:
+    path = _macos_socket_path()
+    if not _macos_broker_reachable(path):
+        _start_macos_broker(path)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+        connection.settimeout(180)
+        try:
+            connection.connect(path)
+        except (ConnectionRefusedError, FileNotFoundError):
+            _start_macos_broker(path); connection.connect(path)
+        connection.sendall(frame(payload))
+        size = struct.unpack("!I", _read_exact_socket(connection, 4))[0]
+        if size < 1 or size > MAX_MESSAGE_BYTES:
+            raise BrokerClientError("macOS broker returned invalid frame")
+        return _read_exact_socket(connection, size)
+
+
 def _linux_broker_reachable(path: str) -> bool:
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
@@ -228,8 +273,10 @@ def _exchange(payload: bytes) -> dict:
         response = _exchange_linux(payload)
     elif sys.platform == "win32":
         response = _exchange_windows(payload)
+    elif sys.platform == "darwin":
+        response = _exchange_macos(payload)
     else:
-        raise BrokerClientError("NativeRelay broker client supports Linux and Windows only")
+        raise BrokerClientError("NativeRelay broker client supports Linux, Windows, and macOS only")
     try:
         data = json.loads(response.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:

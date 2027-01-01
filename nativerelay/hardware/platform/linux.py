@@ -11,6 +11,8 @@ import os
 import platform
 import re
 import subprocess
+import shutil
+import time
 from ctypes import util
 from ...metrics import (CpuUsageSampler, DiskIoSampler, NetworkIoSampler,
                         parse_linux_diskstats, parse_linux_network_dev)
@@ -64,6 +66,8 @@ class LinuxHardwareAdapter(HardwareAdapter):
         self._cpu_sampler = CpuUsageSampler()
         self._disk_sampler = DiskIoSampler()
         self._network_sampler = NetworkIoSampler()
+        self._gpu_engine_previous: dict[tuple[str, str], int] = {}
+        self._gpu_sample_time_ns: int | None = None
 
     def get_hardware_profile(self) -> HardwareProfile:
         os_info = self._collect_os()
@@ -95,6 +99,7 @@ class LinuxHardwareAdapter(HardwareAdapter):
         cpu_usage = self._collect_cpu_usage()
         disk_read, disk_write = self._collect_disk_io()
         network_recv, network_sent = self._collect_network_io()
+        gpu_utilization = self._collect_gpu_utilization()
         thermal = self._collect_thermal()
         temperature = max(
             (zone.temperature_celsius for zone in thermal
@@ -148,13 +153,17 @@ class LinuxHardwareAdapter(HardwareAdapter):
                 Availability.UNSUPPORTED if not thermal else
                 Availability.UNAVAILABLE
             ),
+            "gpu_utilization_percent": (
+                Availability.AVAILABLE if gpu_utilization is not None else
+                Availability.UNAVAILABLE
+            ),
         }
         snapshot_availability = (
             Availability.AVAILABLE if any(
                 value is not None for value in (
                     cpu_usage, memory_used, memory.usage_percent,
                     battery_charge, battery_charging, disk_read, disk_write,
-                    network_recv, network_sent, temperature,
+                    network_recv, network_sent, temperature, gpu_utilization,
                 )
             ) else Availability.INITIALIZING if any(
                 status == Availability.INITIALIZING
@@ -172,9 +181,77 @@ class LinuxHardwareAdapter(HardwareAdapter):
             battery_charge_percent=battery_charge,
             battery_charging=battery_charging,
             temperature_celsius=temperature,
+            gpu_utilization_percent=gpu_utilization,
             availability=snapshot_availability,
             metric_availability=metric_availability,
         )
+
+    def _collect_gpu_utilization(self) -> float | None:
+        """Read AMD/Intel DRM counters and optional NVIDIA utilization.
+
+        Intel engine counters are cumulative nanoseconds; the first sample
+        establishes a baseline. Return the busiest engine/device, not a sum.
+        """
+        now_ns = time.monotonic_ns()
+        samples = []
+        next_previous = {}
+        try:
+            cards = sorted(name for name in os.listdir("/sys/class/drm")
+                           if re.fullmatch(r"card[0-9]+", name))
+        except OSError:
+            cards = []
+        elapsed = now_ns - self._gpu_sample_time_ns if self._gpu_sample_time_ns is not None else 0
+        for card in cards:
+            device = os.path.join("/sys/class/drm", card, "device")
+            direct = self._read_first_line(os.path.join(device, "gpu_busy_percent"))
+            if direct is not None:
+                try:
+                    value = float(direct)
+                    if 0 <= value <= 100:
+                        samples.append(value)
+                except ValueError:
+                    pass
+            engine_root = os.path.join(device, "engine")
+            try:
+                engines = sorted(os.listdir(engine_root))
+            except OSError:
+                engines = []
+            for engine in engines:
+                key = (card, engine)
+                raw = self._read_first_line(os.path.join(engine_root, engine, "busy"))
+                if raw is None:
+                    continue
+                try:
+                    current = int(raw)
+                except ValueError:
+                    continue
+                next_previous[key] = current
+                previous = self._gpu_engine_previous.get(key)
+                if previous is not None and elapsed > 0 and current >= previous:
+                    percent = (current - previous) / elapsed * 100.0
+                    if 0 <= percent <= 100:
+                        samples.append(percent)
+        self._gpu_engine_previous = next_previous
+        self._gpu_sample_time_ns = now_ns
+        nvidia_smi = shutil.which("nvidia-smi")
+        if nvidia_smi:
+            try:
+                result = subprocess.run(
+                    [nvidia_smi, "--query-gpu=utilization.gpu",
+                     "--format=csv,noheader,nounits"],
+                    stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                    timeout=3, check=False,
+                    env={"PATH": os.path.dirname(nvidia_smi), "LC_ALL": "C"})
+                values = []
+                if result.returncode == 0:
+                    for line in result.stdout.splitlines():
+                        raw = line.strip().split()[0] if line.strip() else ""
+                        if raw.isdigit() and 0 <= int(raw) <= 100:
+                            values.append(float(raw))
+                samples.extend(values)
+            except (OSError, subprocess.SubprocessError, ValueError):
+                pass
+        return round(max(samples), 2) if samples else None
 
     def _collect_cpu_usage(self):
         """Sample aggregate CPU utilization from Linux cumulative CPU counters."""
