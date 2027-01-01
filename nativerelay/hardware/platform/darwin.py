@@ -77,6 +77,7 @@ class DarwinHardwareAdapter(HardwareAdapter):
         disk_read, disk_write = self._collect_disk_io()
         network_recv, network_sent = self._collect_network_io()
         thermal_state = self._collect_thermal_state()
+        gpu_utilization = self._collect_gpu_utilization()
         memory_used = (
             memory.total_bytes - memory.available_bytes
             if memory.available_bytes is not None and memory.total_bytes >= memory.available_bytes
@@ -118,12 +119,15 @@ class DarwinHardwareAdapter(HardwareAdapter):
             ),
             "temperature_celsius": Availability.UNSUPPORTED,
             "thermal_state": Availability.AVAILABLE if thermal_state is not None else Availability.UNAVAILABLE,
-            "gpu_utilization_percent": Availability.UNSUPPORTED,
+            "gpu_utilization_percent": (
+                Availability.AVAILABLE if gpu_utilization is not None
+                else Availability.UNSUPPORTED
+            ),
         }
         values = (
             cpu_usage, memory_used, memory.usage_percent, battery_charge,
             battery_charging, disk_read, disk_write, network_recv, network_sent,
-            thermal_state,
+            thermal_state, gpu_utilization,
         )
         overall = (
             Availability.AVAILABLE if any(value is not None for value in values)
@@ -144,7 +148,7 @@ class DarwinHardwareAdapter(HardwareAdapter):
             battery_charging=battery_charging,
             temperature_celsius=None,
             thermal_state=thermal_state,
-            gpu_utilization_percent=None,
+            gpu_utilization_percent=gpu_utilization,
             availability=overall,
             metric_availability=metric_availability,
         )
