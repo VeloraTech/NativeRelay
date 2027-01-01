@@ -9,11 +9,12 @@ import ctypes
 import json
 import os
 import platform
+import plistlib
 import re
 import subprocess
 from ctypes import util
 
-from ...metrics import CpuUsageSampler
+from ...metrics import CpuUsageSampler, DiskIoSampler, NetworkIoSampler
 
 from ..models import (
     Availability,
@@ -43,6 +44,8 @@ class DarwinHardwareAdapter(HardwareAdapter):
 
     def __init__(self):
         self._cpu_sampler = CpuUsageSampler()
+        self._disk_sampler = DiskIoSampler()
+        self._network_sampler = NetworkIoSampler()
 
     def get_hardware_profile(self) -> HardwareProfile:
         os_info = self._collect_os()
@@ -72,6 +75,8 @@ class DarwinHardwareAdapter(HardwareAdapter):
         memory = self._collect_memory()
         power = self._collect_power()
         cpu_usage = self._collect_cpu_usage()
+        disk_read, disk_write = self._collect_disk_io()
+        network_recv, network_sent = self._collect_network_io()
         memory_used = (
             memory.total_bytes - memory.available_bytes
             if memory.available_bytes is not None and memory.total_bytes >= memory.available_bytes
@@ -85,45 +90,153 @@ class DarwinHardwareAdapter(HardwareAdapter):
                 Availability.INITIALIZING if self._cpu_sampler.has_baseline else
                 Availability.UNAVAILABLE
             ),
-            "memory_usage_bytes": (
-                Availability.AVAILABLE if memory_used is not None else Availability.UNAVAILABLE
+            "memory_usage_bytes": Availability.AVAILABLE if memory_used is not None else Availability.UNAVAILABLE,
+            "memory_usage_percent": Availability.AVAILABLE if memory.usage_percent is not None else Availability.UNAVAILABLE,
+            "disk_read_bytes_per_sec": (
+                Availability.AVAILABLE if disk_read is not None else
+                Availability.INITIALIZING if self._disk_sampler.has_baseline else Availability.UNAVAILABLE
             ),
-            "memory_usage_percent": (
-                Availability.AVAILABLE if memory.usage_percent is not None else Availability.UNAVAILABLE
+            "disk_write_bytes_per_sec": (
+                Availability.AVAILABLE if disk_write is not None else
+                Availability.INITIALIZING if self._disk_sampler.has_baseline else Availability.UNAVAILABLE
             ),
-            "disk_read_bytes_per_sec": Availability.UNSUPPORTED,
-            "disk_write_bytes_per_sec": Availability.UNSUPPORTED,
-            "network_sent_bytes_per_sec": Availability.UNSUPPORTED,
-            "network_recv_bytes_per_sec": Availability.UNSUPPORTED,
+            "network_sent_bytes_per_sec": (
+                Availability.AVAILABLE if network_sent is not None else
+                Availability.INITIALIZING if self._network_sampler.has_baseline else Availability.UNAVAILABLE
+            ),
+            "network_recv_bytes_per_sec": (
+                Availability.AVAILABLE if network_recv is not None else
+                Availability.INITIALIZING if self._network_sampler.has_baseline else Availability.UNAVAILABLE
+            ),
             "battery_charge_percent": (
                 Availability.AVAILABLE if battery_charge is not None else
-                Availability.NOT_APPLICABLE if power.battery and not power.battery.present else
-                Availability.UNAVAILABLE
+                Availability.NOT_APPLICABLE if power.battery and not power.battery.present else Availability.UNAVAILABLE
             ),
             "battery_charging": (
                 Availability.AVAILABLE if battery_charging is not None else
-                Availability.NOT_APPLICABLE if power.battery and not power.battery.present else
-                Availability.UNAVAILABLE
+                Availability.NOT_APPLICABLE if power.battery and not power.battery.present else Availability.UNAVAILABLE
             ),
             "temperature_celsius": Availability.UNSUPPORTED,
         }
-        values = (cpu_usage, memory_used, memory.usage_percent, battery_charge, battery_charging)
-        overall = Availability.AVAILABLE if any(value is not None for value in values) else Availability.UNAVAILABLE
-        if cpu_usage is None and self._cpu_sampler.has_baseline and overall == Availability.UNAVAILABLE:
-            overall = Availability.INITIALIZING
+        values = (
+            cpu_usage, memory_used, memory.usage_percent, battery_charge,
+            battery_charging, disk_read, disk_write, network_recv, network_sent,
+        )
+        overall = (
+            Availability.AVAILABLE if any(value is not None for value in values)
+            else Availability.INITIALIZING if any(
+                status == Availability.INITIALIZING for status in metric_availability.values()
+            )
+            else Availability.UNAVAILABLE
+        )
         return ResourceSnapshot(
             cpu_usage_percent=cpu_usage,
             memory_usage_bytes=memory_used,
             memory_usage_percent=memory.usage_percent,
-            disk_read_bytes_per_sec=None,
-            disk_write_bytes_per_sec=None,
-            network_sent_bytes_per_sec=None,
-            network_recv_bytes_per_sec=None,
+            disk_read_bytes_per_sec=disk_read,
+            disk_write_bytes_per_sec=disk_write,
+            network_sent_bytes_per_sec=network_sent,
+            network_recv_bytes_per_sec=network_recv,
             battery_charge_percent=battery_charge,
             battery_charging=battery_charging,
             temperature_celsius=None,
             availability=overall,
             metric_availability=metric_availability,
+        )
+
+    def _collect_disk_io(self) -> tuple[float | None, float | None]:
+        """Read cumulative physical-device byte counters from the I/O Registry."""
+        try:
+            result = subprocess.run(
+                ["ioreg", "-r", "-c", "IOBlockStorageDriver", "-d", "3", "-a"],
+                capture_output=True, text=True, timeout=10,
+            )
+            if result.returncode != 0 or not result.stdout.strip():
+                self._disk_sampler.reset()
+                return None, None
+            payload = plistlib.loads(result.stdout.encode("utf-8"))
+            read_total = write_total = 0
+            found = False
+            for node in self._walk_dicts(payload):
+                stats = node.get("Statistics")
+                if not isinstance(stats, dict):
+                    continue
+                normalized = {
+                    re.sub(r"[^a-z]", "", str(key).casefold()): value
+                    for key, value in stats.items()
+                }
+                read_value = normalized.get("bytesread")
+                write_value = normalized.get("byteswritten")
+                if read_value is None:
+                    read_value = normalized.get("bytesreadtotal")
+                if write_value is None:
+                    write_value = normalized.get("byteswrittentotal")
+                if isinstance(read_value, int) and isinstance(write_value, int):
+                    if read_value >= 0 and write_value >= 0:
+                        read_total += read_value
+                        write_total += write_value
+                        found = True
+            if not found:
+                self._disk_sampler.reset()
+                return None, None
+            return self._disk_sampler.sample(read_total, write_total)
+        except (OSError, subprocess.SubprocessError, ValueError, plistlib.InvalidFileException):
+            self._disk_sampler.reset()
+            return None, None
+
+    def _collect_network_io(self) -> tuple[float | None, float | None]:
+        """Read aggregate non-loopback interface byte counters using BSD netstat."""
+        try:
+            result = subprocess.run(
+                ["netstat", "-ibn"], capture_output=True, text=True, timeout=10,
+            )
+            if result.returncode != 0:
+                self._network_sampler.reset()
+                return None, None
+            received, sent = self._parse_network_counters(result.stdout)
+            if received is None or sent is None:
+                self._network_sampler.reset()
+                return None, None
+            return self._network_sampler.sample(received, sent)
+        except (OSError, subprocess.SubprocessError):
+            self._network_sampler.reset()
+            return None, None
+
+    @staticmethod
+    def _walk_dicts(value):
+        if isinstance(value, dict):
+            yield value
+            for child in value.values():
+                yield from DarwinHardwareAdapter._walk_dicts(child)
+        elif isinstance(value, (list, tuple)):
+            for child in value:
+                yield from DarwinHardwareAdapter._walk_dicts(child)
+
+    @staticmethod
+    def _parse_network_counters(output: str) -> tuple[int | None, int | None]:
+        excluded = ("lo", "utun", "awdl", "llw", "gif", "stf", "bridge", "anpi",
+                    "ap", "p2p", "vmenet", "vmnet", "tap", "tun", "vboxnet", "docker")
+        per_interface = {}
+        for line in output.splitlines():
+            fields = line.split()
+            if len(fields) < 10 or fields[0] in ("Name", "Kernel"):
+                continue
+            name = fields[0]
+            if name.startswith(excluded):
+                continue
+            try:
+                received, sent = int(fields[6]), int(fields[9])
+            except (ValueError, IndexError):
+                continue
+            if received < 0 or sent < 0:
+                continue
+            previous = per_interface.get(name, (0, 0))
+            per_interface[name] = (max(previous[0], received), max(previous[1], sent))
+        if not per_interface:
+            return None, None
+        return (
+            sum(values[0] for values in per_interface.values()),
+            sum(values[1] for values in per_interface.values()),
         )
 
     def _collect_cpu_usage(self) -> float | None:
