@@ -9,8 +9,11 @@ import ctypes
 import json
 import os
 import platform
+import re
 import subprocess
 from ctypes import util
+
+from ...metrics import CpuUsageSampler
 
 from ..models import (
     Availability,
@@ -37,6 +40,9 @@ libc = ctypes.CDLL(util.find_library("c") or "libc.dylib", use_errno=True)
 
 class DarwinHardwareAdapter(HardwareAdapter):
     platform = "darwin"
+
+    def __init__(self):
+        self._cpu_sampler = CpuUsageSampler()
 
     def get_hardware_profile(self) -> HardwareProfile:
         os_info = self._collect_os()
@@ -79,6 +85,47 @@ class DarwinHardwareAdapter(HardwareAdapter):
             availability=power.availability,
         )
 
+    def _collect_cpu_usage(self) -> float | None:
+        """Read aggregate per-core CPU ticks from the native Mach host API."""
+        try:
+            system = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+            host_self = system.mach_host_self
+            host_self.restype = ctypes.c_uint
+            host_processor_info = system.host_processor_info
+            host_processor_info.argtypes = [ctypes.c_uint, ctypes.c_int, ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.POINTER(ctypes.c_int)), ctypes.POINTER(ctypes.c_uint)]
+            host_processor_info.restype = ctypes.c_int
+            task_self = system.mach_task_self
+            task_self.restype = ctypes.c_uint
+            vm_deallocate = system.vm_deallocate
+            vm_deallocate.argtypes = [ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint]
+            vm_deallocate.restype = ctypes.c_int
+            port_deallocate = system.mach_port_deallocate
+            port_deallocate.argtypes = [ctypes.c_uint, ctypes.c_uint]
+            port_deallocate.restype = ctypes.c_int
+            host = host_self()
+            count = ctypes.c_uint()
+            info = ctypes.POINTER(ctypes.c_int)()
+            info_count = ctypes.c_uint()
+            result = host_processor_info(host, 2, ctypes.byref(count), ctypes.byref(info), ctypes.byref(info_count))
+            try:
+                if result != 0 or not info or count.value == 0:
+                    self._cpu_sampler.reset()
+                    return None
+                ticks = ctypes.cast(info, ctypes.POINTER(ctypes.c_uint32))
+                total = idle = 0
+                for cpu in range(count.value):
+                    offset = cpu * 4
+                    user, system_ticks, idle_ticks, nice = (int(ticks[offset + i]) for i in range(4))
+                    total += user + system_ticks + idle_ticks + nice
+                    idle += idle_ticks
+                return self._cpu_sampler.sample(total, idle)
+            finally:
+                if info:
+                    vm_deallocate(task_self(), ctypes.cast(info, ctypes.c_void_p), info_count.value * ctypes.sizeof(ctypes.c_int))
+                port_deallocate(task_self(), host)
+        except (AttributeError, OSError, TypeError, ValueError):
+            self._cpu_sampler.reset()
+            return None
     def _metadata(self):
         from ..models import CollectionMetadata
         return CollectionMetadata(platform=self.platform)
@@ -162,7 +209,9 @@ class DarwinHardwareAdapter(HardwareAdapter):
             return CpuVendor.INTEL
         if "amd" in lower or "authenticamd" in lower:
             return CpuVendor.AMD
-        if "arm" in lower or "apple" in lower:
+        if "apple" in lower:
+            return CpuVendor.APPLE
+        if "arm" in lower:
             return CpuVendor.ARM
         if "qualcomm" in lower:
             return CpuVendor.QUALCOMM
@@ -187,8 +236,11 @@ class DarwinHardwareAdapter(HardwareAdapter):
             result = None
         if result and result.returncode == 0:
             pages_free = pages_inactive = pages_speculative = None
-            page_size = 4096
+            page_size = None
             for line in result.stdout.splitlines():
+                page_match = re.search(r"page size of (\\d+) bytes", line, re.IGNORECASE)
+                if page_match:
+                    page_size = int(page_match.group(1))
                 if "Pages free:" in line:
                     try:
                         pages_free = int(line.split(":")[1].strip().rstrip("."))
@@ -204,7 +256,7 @@ class DarwinHardwareAdapter(HardwareAdapter):
                         pages_speculative = int(line.split(":")[1].strip().rstrip("."))
                     except (IndexError, ValueError):
                         pass
-            if pages_free is not None:
+            if pages_free is not None and page_size and page_size > 0:
                 avail = pages_free
                 if pages_inactive is not None:
                     avail += pages_inactive
