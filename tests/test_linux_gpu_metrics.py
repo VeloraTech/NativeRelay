@@ -1,21 +1,17 @@
 """Linux GPU utilization tests using synthetic sysfs counters."""
 import sys
-import unittest
+import pytest
 
 
-@unittest.skipUnless(sys.platform.startswith("linux"), "Linux DRM counters require Linux")
-class LinuxGpuUtilizationTests(unittest.TestCase):
- def setUp(self):
-    from pytest import MonkeyPatch
-    self.monkeypatch = MonkeyPatch()
+pytestmark = pytest.mark.skipif(
+    not sys.platform.startswith("linux"), reason="Linux DRM counters require Linux"
+)
 
- def tearDown(self):
-    self.monkeypatch.undo()
 
- def test_amd_gpu_busy_percent_is_read_without_privileges(self):
+def test_amd_gpu_busy_percent_is_read_without_privileges(monkeypatch):
     from nativerelay.hardware.platform.linux import LinuxHardwareAdapter
     adapter = LinuxHardwareAdapter()
-    self.monkeypatch.setattr("nativerelay.hardware.platform.linux.os.listdir",
+    monkeypatch.setattr("nativerelay.hardware.platform.linux.os.listdir",
                         lambda path: ["card0"] if path == "/sys/class/drm" else [])
     monkeypatch.setattr(adapter, "_read_first_line",
                         lambda path: "37" if path.endswith("gpu_busy_percent") else None)
@@ -23,7 +19,7 @@ class LinuxGpuUtilizationTests(unittest.TestCase):
     assert adapter._collect_gpu_utilization() == 37.0
 
 
- def test_intel_engine_busy_uses_delta_over_elapsed_time(self):
+def test_intel_engine_busy_uses_delta_over_elapsed_time(monkeypatch):
     from nativerelay.hardware.platform.linux import LinuxHardwareAdapter
     adapter = LinuxHardwareAdapter()
     values = {"busy": "1000000000"}
@@ -41,8 +37,7 @@ class LinuxGpuUtilizationTests(unittest.TestCase):
     assert adapter._collect_gpu_utilization() == 50.0
 
 
-
- def test_linux_hybrid_gpu_utilization_includes_nvidia_and_sysfs_devices(self):
+def test_linux_hybrid_gpu_utilization_includes_nvidia_and_sysfs_devices(monkeypatch):
     from types import SimpleNamespace
     from nativerelay.hardware.platform.linux import LinuxHardwareAdapter
     adapter = LinuxHardwareAdapter()
@@ -53,6 +48,5 @@ class LinuxGpuUtilizationTests(unittest.TestCase):
     monkeypatch.setattr("nativerelay.hardware.platform.linux.shutil.which",
                         lambda name: "/usr/bin/nvidia-smi" if name == "nvidia-smi" else None)
     monkeypatch.setattr("nativerelay.hardware.platform.linux.subprocess.run",
-                        lambda *args, **kwargs: SimpleNamespace(
-                            returncode=0, stdout="82\n"))
+                        lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout="82\n"))
     assert adapter._collect_gpu_utilization() == 82.0
