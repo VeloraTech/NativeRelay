@@ -18,7 +18,7 @@ The macOS FSEvents collector is implemented but has not yet been verified on a p
 
 ## Hardware information
 
-The separate hardware API has adapters for Windows, Linux and macOS. The macOS adapter is present, but macOS hardware collection has not been physically verified.
+The separate hardware API has adapters for Windows, Linux and macOS. The macOS adapter now reads CPU utilization using Mach processor counters, obtains memory page size from `vm_stat`, and reads battery state with `pmset`. Disk/network throughput and temperature remain explicitly unsupported on macOS. These changes have automated coverage but macOS hardware collection has not been physically verified.
 
 - Windows 10 hardware readings have been checked on a physical device.
 - Linux hardware code has automated test coverage; a separate physical Linux device check is still needed.
