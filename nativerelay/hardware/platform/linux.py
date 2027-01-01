@@ -233,8 +233,6 @@ class LinuxHardwareAdapter(HardwareAdapter):
                         samples.append(percent)
         self._gpu_engine_previous = next_previous
         self._gpu_sample_time_ns = now_ns
-        if samples:
-            return round(max(samples), 2)
         nvidia_smi = shutil.which("nvidia-smi")
         if nvidia_smi:
             try:
@@ -250,11 +248,10 @@ class LinuxHardwareAdapter(HardwareAdapter):
                         raw = line.strip().split()[0] if line.strip() else ""
                         if raw.isdigit() and 0 <= int(raw) <= 100:
                             values.append(float(raw))
-                if values:
-                    return round(max(values), 2)
+                samples.extend(values)
             except (OSError, subprocess.SubprocessError, ValueError):
                 pass
-        return None
+        return round(max(samples), 2) if samples else None
 
     def _collect_cpu_usage(self):
         """Sample aggregate CPU utilization from Linux cumulative CPU counters."""
