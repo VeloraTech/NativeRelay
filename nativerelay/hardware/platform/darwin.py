@@ -279,7 +279,7 @@ class DarwinHardwareAdapter(HardwareAdapter):
             pages_free = pages_inactive = pages_speculative = None
             page_size = None
             for line in result.stdout.splitlines():
-                page_match = re.search(r"page size of (\\d+) bytes", line, re.IGNORECASE)
+                page_match = re.search(r"page size of (\d+) bytes", line, re.IGNORECASE)
                 if page_match:
                     page_size = int(page_match.group(1))
                 if "Pages free:" in line:
@@ -390,7 +390,10 @@ class DarwinHardwareAdapter(HardwareAdapter):
             source=source,
             ac_present=ac_present,
             battery=battery,
-            availability=Availability.AVAILABLE,
+            availability=(
+                Availability.AVAILABLE if result and result.returncode == 0
+                else Availability.UNAVAILABLE
+            ),
         )
 
     def _collect_thermal(self):
