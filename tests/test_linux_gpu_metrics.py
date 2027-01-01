@@ -27,3 +27,19 @@ def test_intel_engine_busy_uses_delta_over_elapsed_time(monkeypatch):
     assert adapter._collect_gpu_utilization() is None
     values["busy"] = "1500000000"
     assert adapter._collect_gpu_utilization() == 50.0
+
+
+
+def test_linux_hybrid_gpu_utilization_includes_nvidia_and_sysfs_devices(monkeypatch):
+    from types import SimpleNamespace
+    adapter = LinuxHardwareAdapter()
+    monkeypatch.setattr("nativerelay.hardware.platform.linux.os.listdir",
+                        lambda path: ["card0"] if path == "/sys/class/drm" else [])
+    monkeypatch.setattr(adapter, "_read_first_line",
+                        lambda path: "37" if path.endswith("gpu_busy_percent") else None)
+    monkeypatch.setattr("nativerelay.hardware.platform.linux.shutil.which",
+                        lambda name: "/usr/bin/nvidia-smi" if name == "nvidia-smi" else None)
+    monkeypatch.setattr("nativerelay.hardware.platform.linux.subprocess.run",
+                        lambda *args, **kwargs: SimpleNamespace(
+                            returncode=0, stdout="82\\n"))
+    assert adapter._collect_gpu_utilization() == 82.0
