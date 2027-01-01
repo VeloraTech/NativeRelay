@@ -193,6 +193,14 @@ class PlatformConsentTests(unittest.TestCase):
         with patch.object(PolkitConsentPresenter, "__init__", return_value=None):
             self.assertIsInstance(create_platform_consent_presenter(), PolkitConsentPresenter)
 
+    @patch("nativerelay.privacy.platform_consent.sys.platform", "darwin")
+    def test_platform_factory_selects_macos_authorization(self):
+        from nativerelay.privacy.platform_consent import MacOSAuthorizationConsentPresenter
+        with patch.object(MacOSAuthorizationConsentPresenter, "__init__", return_value=None):
+            self.assertIsInstance(
+                create_platform_consent_presenter(), MacOSAuthorizationConsentPresenter
+            )
+
     @patch("nativerelay.privacy.platform_consent.sys.platform", "win32")
     def test_platform_factory_selects_windows_secure_prompt(self):
         with patch.object(WindowsSecureCredentialPresenter, "__init__", return_value=None):

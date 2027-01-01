@@ -23,6 +23,6 @@ The preferred API returns pseudonymous tokens. Reading raw IP or MAC addresses r
 
 The broker binds requests to the calling process and checks the requested scope. Grants can be revoked, and the token key can be rotated. Tokens can still be linkable within their application scope, so treat them as sensitive data.
 
-The Windows token and raw-disclosure flows have passed interactive testing on a native Windows session. Linux interactive Polkit validation still needs a supported desktop session. The macOS broker is not implemented.
+The Windows token and raw-disclosure flows have passed interactive testing on a native Windows session. Linux uses the active desktop Polkit agent. macOS now has a same-user Unix-domain broker, kernel-derived peer identity, login Keychain storage, and OS administrator authentication through Apple's Security Agent. The macOS flow still requires physical-Mac interactive validation.
 
 See the [platform support](platform-support.md) page for current platform coverage. The detailed implementation is kept in the source code and tests rather than repeated here.

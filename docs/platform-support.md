@@ -44,3 +44,10 @@ NativeRelay reports observations, not a guarantee that every system event will b
 - System thermal pressure is available through the public Foundation `NSProcessInfo.thermalState` API and does not require administrator privileges. It reports `nominal`, `fair`, `serious`, or `critical`; it is not a temperature in degrees.
 - Exact CPU/GPU temperatures and system-wide GPU utilization remain unsupported. NativeRelay does not rely on undocumented IOKit performance properties or privileged `powermetrics` collection.
 - GPU vendor/model and explicitly reported VRAM are identification/profile fields, not live utilization metrics.
+
+
+## macOS network identity broker
+
+macOS now has a same-user Unix-domain broker with a private socket directory, kernel-derived peer UID/PID, process-start identity from \`proc_pidinfo\`, executable hashing, and post-consent identity revalidation. Raw IP/MAC collection uses a fixed-argument, shell-free call to \`/sbin/ifconfig\`. Protected grant/token state uses the login Keychain. Consent is delegated to Apple's Security Agent through Authorization Services; NativeRelay never receives or stores the administrator password. Token and raw disclosure remain separate grants.
+
+This implementation is covered by hosted macOS CI but still needs physical-Mac interactive validation. macOS currently uses the system administrator authorization right for both grant classes; this is stricter than Linux Polkit \`auth_self\` and Windows current-account reauthentication. The broker itself runs as the logged-in user; no elevated daemon is installed.
