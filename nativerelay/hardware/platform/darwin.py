@@ -427,49 +427,69 @@ class DarwinHardwareAdapter(HardwareAdapter):
         )
 
     def _collect_gpus(self):
-        data = self._system_profiler("SPDisplaysDataType")
+        """Identify physical graphics adapters from system_profiler's GPU records."""
         devices = []
-        for entry in data:
-            items = entry.get("_items", [])
-            for item in items:
-                model = item.get("_name") or item.get("spdisplays_device") or "unknown"
-                vendor_raw = item.get("spdisplays_vendor", "").lower()
+        seen = set()
+        for root in self._system_profiler("SPDisplaysDataType"):
+            candidates = root.get("_items", []) if isinstance(root, dict) else []
+            if not candidates and isinstance(root, dict):
+                candidates = [root]
+            for item in candidates:
+                if not isinstance(item, dict):
+                    continue
+                model = item.get("sppci_model") or item.get("_name") or item.get("spdisplays_device")
+                if not isinstance(model, str) or not model.strip():
+                    continue
+                vendor_raw = " ".join(str(item.get(key, "")) for key in (
+                    "sppci_vendor", "spdisplays_vendor", "spdisplays_device-id", "_name", "sppci_model"
+                ))
                 vendor = self._map_gpu_vendor(vendor_raw)
-                vram = item.get("spdisplays_vram")
+                identity = (vendor.value, model.casefold())
+                if identity in seen:
+                    continue
+                seen.add(identity)
+                vram = self._parse_vram(item.get("spdisplays_vram") or item.get("spdisplays_vram_shared"))
+                driver = item.get("spdisplays_driver")
                 devices.append(GpuDevice(
-                    vendor=vendor,
-                    model=model,
-                    vram_bytes=self._parse_vram(vram),
-                    driver_version=None,
+                    vendor=vendor, model=model.strip(), vram_bytes=vram,
+                    driver_version=driver if isinstance(driver, str) else None,
                     availability=Availability.AVAILABLE,
                 ))
         return tuple(devices)
 
     @staticmethod
     def _map_gpu_vendor(raw: str) -> GpuVendor:
-        if "nvidia" in raw:
+        value = raw.casefold()
+        if "nvidia" in value or "10de" in value:
             return GpuVendor.NVIDIA
-        if "amd" in raw or "ati" in raw:
+        if "amd" in value or "ati" in value or "1002" in value:
             return GpuVendor.AMD
-        if "intel" in raw:
+        if "intel" in value or "8086" in value:
             return GpuVendor.INTEL
-        if "apple" in raw:
+        if "apple" in value:
             return GpuVendor.APPLE
-        if "qualcomm" in raw:
+        if "qualcomm" in value or "5143" in value:
             return GpuVendor.QUALCOMM
         return GpuVendor.OTHER
 
     @staticmethod
     def _parse_vram(value) -> int | None:
-        if value is None:
+        """Parse explicit system_profiler memory sizes without guessing units."""
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return int(value) if value >= 0 else None
+        if not isinstance(value, str):
             return None
-        if isinstance(value, (int, float)):
-            return int(value)
-        if isinstance(value, str):
-            digits = "".join(ch for ch in value if ch.isdigit())
-            if digits:
-                return int(digits) * 1024 * 1024  # assume MB
-        return None
+        match = re.search(r"(\\d+(?:\\.\\d+)?)\\s*(bytes?|kb|kib|mb|mib|gb|gib|tb|tib)\\b", value, re.IGNORECASE)
+        if not match:
+            return None
+        amount = float(match.group(1))
+        unit = match.group(2).casefold()
+        multiplier = {
+            "byte": 1, "bytes": 1, "kb": 1000, "kib": 1024,
+            "mb": 1000**2, "mib": 1024**2, "gb": 1000**3,
+            "gib": 1024**3, "tb": 1000**4, "tib": 1024**4,
+        }[unit]
+        return int(amount * multiplier)
 
     def _collect_power(self) -> PowerInfo:
         # Use pmset or ioreg for battery info
@@ -523,60 +543,104 @@ class DarwinHardwareAdapter(HardwareAdapter):
         return tuple(zones)
 
     def _collect_storage(self):
-        data = self._system_profiler("SPStorageDataType")
+        """Enumerate whole disks using diskutil's structured plist output."""
+        try:
+            listing = subprocess.run(
+                ["diskutil", "list", "-plist"], capture_output=True, text=True, timeout=15,
+            )
+            if listing.returncode != 0:
+                return ()
+            data = plistlib.loads(listing.stdout.encode("utf-8"))
+        except (OSError, subprocess.SubprocessError, ValueError, plistlib.InvalidFileException):
+            return ()
+        identifiers = data.get("WholeDisks", []) if isinstance(data, dict) else []
         devices = []
-        for entry in data:
-            items = entry.get("_items", [])
-            for item in items:
-                device_id = item.get("_name") or "unknown"
-                model = item.get("spstorage_product_name") or device_id
-                size_bytes = item.get("spstorage_size")
-                if isinstance(size_bytes, str):
-                    try:
-                        size_bytes = int(size_bytes)
-                    except ValueError:
-                        size_bytes = 0
-                devices.append(StorageDevice(
-                    device_id=device_id,
-                    type=StorageType.UNKNOWN,
-                    size_bytes=size_bytes if isinstance(size_bytes, int) else 0,
-                    model=model,
-                    availability=Availability.AVAILABLE,
-                ))
+        for identifier in identifiers:
+            if not isinstance(identifier, str) or not identifier:
+                continue
+            try:
+                result = subprocess.run(
+                    ["diskutil", "info", "-plist", identifier],
+                    capture_output=True, text=True, timeout=10,
+                )
+                if result.returncode != 0:
+                    continue
+                info = plistlib.loads(result.stdout.encode("utf-8"))
+            except (OSError, subprocess.SubprocessError, ValueError, plistlib.InvalidFileException):
+                continue
+            if not isinstance(info, dict):
+                continue
+            size = info.get("TotalSize", info.get("Size"))
+            if not isinstance(size, int) or size < 0:
+                size = 0
+            model = info.get("MediaName") or info.get("DeviceModel") or info.get("IORegistryEntryName")
+            protocol = str(info.get("BusProtocol") or info.get("DeviceProtocol") or "").casefold()
+            location = str(info.get("DeviceLocation") or "").casefold()
+            solid_state = info.get("SolidState")
+            if "usb" in protocol or "external" in location:
+                storage_type = StorageType.USB
+            elif "nvme" in protocol:
+                storage_type = StorageType.NVME
+            elif solid_state is True:
+                storage_type = StorageType.SSD
+            elif solid_state is False:
+                storage_type = StorageType.HDD
+            else:
+                storage_type = StorageType.UNKNOWN
+            devices.append(StorageDevice(
+                device_id=str(info.get("DeviceIdentifier") or identifier),
+                type=storage_type, size_bytes=size,
+                model=str(model) if model else None,
+                availability=Availability.AVAILABLE if size > 0 else Availability.UNAVAILABLE,
+            ))
         return tuple(devices)
 
     def _collect_displays(self):
+        """Identify active displays from nested system_profiler display records."""
         data = self._system_profiler("SPDisplaysDataType")
         displays = []
-        for entry in data:
-            items = entry.get("_items", [])
-            for item in items:
-                display_id = item.get("_name") or "display"
-                # Try to get resolution
-                width = item.get("spdisplays_width")
-                height = item.get("spdisplays_height")
-                refresh = item.get("spdisplays_refreshrate")
-                if isinstance(width, str):
-                    try:
-                        width = int(width)
-                    except ValueError:
-                        width = 0
-                if isinstance(height, str):
-                    try:
-                        height = int(height)
-                    except ValueError:
-                        height = 0
-                if isinstance(refresh, str):
-                    try:
-                        refresh = float(refresh)
-                    except ValueError:
-                        refresh = None
-                displays.append(DisplayInfo(
-                    id=display_id,
-                    type=DisplayType.BUILTIN,
-                    width_px=width if isinstance(width, int) else 0,
-                    height_px=height if isinstance(height, int) else 0,
-                    refresh_rate_hz=refresh if isinstance(refresh, (int, float)) else None,
-                    availability=Availability.AVAILABLE,
-                ))
+        seen = set()
+        for root in data:
+            if not isinstance(root, dict):
+                continue
+            gpu_items = root.get("_items", [])
+            if not isinstance(gpu_items, list):
+                gpu_items = []
+            for gpu in gpu_items:
+                if not isinstance(gpu, dict):
+                    continue
+                candidates = gpu.get("spdisplays_ndrvs") or gpu.get("spdisplays_displays") or []
+                for item in candidates:
+                    if not isinstance(item, dict):
+                        continue
+                    if str(item.get("spdisplays_online", "")).casefold() in ("spdisplays_no", "no", "false"):
+                        continue
+                    name = item.get("_name") or item.get("spdisplays_display_name")
+                    resolution = str(item.get("spdisplays_pixels") or item.get("spdisplays_resolution") or "")
+                    match = re.search(r"(\\d+)\\s*x\\s*(\\d+)", resolution, re.IGNORECASE)
+                    width = int(match.group(1)) if match else None
+                    height = int(match.group(2)) if match else None
+                    if not name or not width or not height:
+                        continue
+                    identifier = str(item.get("spdisplays_displayID") or item.get("spdisplays_display_id") or name)
+                    if identifier in seen:
+                        continue
+                    seen.add(identifier)
+                    type_raw = " ".join(str(item.get(key, "")) for key in (
+                        "spdisplays_display_type", "spdisplays_connection_type", "spdisplays_type"
+                    )).casefold()
+                    if "builtin" in type_raw or "internal" in type_raw:
+                        display_type = DisplayType.BUILTIN
+                    elif "projector" in type_raw or "projector" in str(name).casefold():
+                        display_type = DisplayType.PROJECTOR
+                    else:
+                        display_type = DisplayType.EXTERNAL
+                    refresh_raw = str(item.get("spdisplays_refresh_rate") or item.get("spdisplays_refreshrate") or "")
+                    refresh_match = re.search(r"(\\d+(?:\\.\\d+)?)", refresh_raw)
+                    refresh = float(refresh_match.group(1)) if refresh_match else None
+                    displays.append(DisplayInfo(
+                        id=identifier, type=display_type, width_px=width, height_px=height,
+                        refresh_rate_hz=refresh if refresh and refresh > 0 else None,
+                        availability=Availability.AVAILABLE,
+                    ))
         return tuple(displays)
