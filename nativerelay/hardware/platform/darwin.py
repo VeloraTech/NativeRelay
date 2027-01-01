@@ -311,7 +311,7 @@ class DarwinHardwareAdapter(HardwareAdapter):
 
     def _collect_os(self) -> OsInfo:
         name = self._sysctl("kern.osproductname") or "macOS"
-        version = self._sysctl("kern.osrelease") or platform.release()
+        version = platform.mac_ver()[0] or self._sysctl("kern.osproductversion") or platform.release()
         architecture = platform.machine().lower()
         if architecture in ("arm64", "aarch64"):
             architecture = "arm64"
@@ -581,7 +581,7 @@ class DarwinHardwareAdapter(HardwareAdapter):
             protocol = str(info.get("BusProtocol") or info.get("DeviceProtocol") or "").casefold()
             location = str(info.get("DeviceLocation") or "").casefold()
             solid_state = info.get("SolidState")
-            if "usb" in protocol or "external" in location:
+            if "usb" in protocol:
                 storage_type = StorageType.USB
             elif "nvme" in protocol:
                 storage_type = StorageType.NVME
