@@ -428,6 +428,8 @@ class ResourceSnapshot:
                 raise ValueError(f"{name} must be non-negative or None")
         if self.temperature_celsius is not None and not isinstance(self.temperature_celsius, (int, float)):
             raise ValueError("temperature_celsius must be a number or None")
+        if self.thermal_state is not None and not isinstance(self.thermal_state, ThermalState):
+            object.__setattr__(self, "thermal_state", ThermalState(self.thermal_state))
         if not isinstance(self.availability, Availability):
             object.__setattr__(self, "availability", Availability(self.availability))
         metric_values = {

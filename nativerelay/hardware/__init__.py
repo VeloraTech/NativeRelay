@@ -25,6 +25,7 @@ from .models import (
     StorageDevice,
     StorageType,
     ThermalZone,
+    ThermalState,
 )
 from .contract import (
     HardwareContract,
@@ -54,6 +55,7 @@ __all__ = [
     "StorageDevice",
     "StorageType",
     "ThermalZone",
+    "ThermalState",
     "get_hardware_profile",
     "get_resource_snapshot",
     "get_provider_info",
