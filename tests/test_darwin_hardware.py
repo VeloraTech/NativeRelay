@@ -84,6 +84,139 @@ def test_resource_snapshot_reports_unsupported_metrics_explicitly(monkeypatch):
     assert snapshot.cpu_usage_percent == 25.0
     assert snapshot.memory_usage_bytes == 750
     assert snapshot.metric_availability["cpu_usage_percent"] == Availability.AVAILABLE
-    assert snapshot.metric_availability["disk_read_bytes_per_sec"] == Availability.UNSUPPORTED
-    assert snapshot.metric_availability["network_recv_bytes_per_sec"] == Availability.UNSUPPORTED
+    assert snapshot.metric_availability["disk_read_bytes_per_sec"] == Availability.UNAVAILABLE
+    assert snapshot.metric_availability["network_recv_bytes_per_sec"] == Availability.UNAVAILABLE
     assert snapshot.metric_availability["temperature_celsius"] == Availability.UNSUPPORTED
+
+import plistlib
+
+
+def test_network_counter_parser_deduplicates_interface_address_rows():
+    output = """Name Mtu Network Address Ipkts Ierrs Ibytes Opkts Oerrs Obytes Coll
+en0 1500 link#4 aa:bb 10 0 1000 20 0 2000 0
+en0 1500 192.0.2/24 192.0.2.4 10 0 1000 20 0 2000 0
+lo0 16384 loop localhost 100 0 9000 100 0 9000 0
+utun4 1380 link#8 - 5 0 800 5 0 700 0
+en1 1500 link#5 cc:dd 1 0 300 2 0 400 0
+"""
+    assert darwin.DarwinHardwareAdapter._parse_network_counters(output) == (1300, 2400)
+
+
+def test_disk_counter_collection_sums_ioreg_statistics(monkeypatch):
+    payload = [{
+        "Statistics": {"Bytes (Read)": 1000, "Bytes (Write)": 2000},
+    }, {
+        "Statistics": {"Bytes (Read)": 300, "Bytes (Write)": 400},
+    }]
+    monkeypatch.setattr(
+        darwin.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(
+            returncode=0, stdout=plistlib.dumps(payload).decode("utf-8")
+        ),
+    )
+    adapter = darwin.DarwinHardwareAdapter()
+    monkeypatch.setattr(adapter._disk_sampler, "sample", lambda read, write: (read, write))
+
+    assert adapter._collect_disk_io() == (1300, 2400)
+
+
+def test_disk_counter_collection_reports_unavailable_when_registry_has_no_counters(monkeypatch):
+    monkeypatch.setattr(
+        darwin.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(
+            returncode=0, stdout=plistlib.dumps([{"BSD Name": "disk0"}]).decode("utf-8")
+        ),
+    )
+    adapter = darwin.DarwinHardwareAdapter()
+    assert adapter._collect_disk_io() == (None, None)
+
+
+def test_vram_parser_respects_explicit_units():
+    parse = darwin.DarwinHardwareAdapter._parse_vram
+    assert parse("8 GB") == 8 * 1000**3
+    assert parse("1536 MiB") == 1536 * 1024**2
+    assert parse("8") is None
+
+
+def test_gpu_discovery_uses_vendor_and_model_fields(monkeypatch):
+    adapter = darwin.DarwinHardwareAdapter()
+    monkeypatch.setattr(
+        adapter,
+        "_system_profiler",
+        lambda datatype: [{
+            "_items": [{
+                "_name": "Apple M3",
+                "sppci_model": "Apple M3",
+                "sppci_vendor": "sppci_vendor_Apple",
+                "spdisplays_vram": "8 GB",
+            }]
+        }],
+    )
+    devices = adapter._collect_gpus()
+    assert len(devices) == 1
+    assert devices[0].vendor == darwin.GpuVendor.APPLE
+    assert devices[0].model == "Apple M3"
+    assert devices[0].vram_bytes == 8 * 1000**3
+
+
+def test_display_discovery_reads_nested_active_display_records(monkeypatch):
+    adapter = darwin.DarwinHardwareAdapter()
+    monkeypatch.setattr(
+        adapter,
+        "_system_profiler",
+        lambda datatype: [{
+            "_items": [{
+                "spdisplays_ndrvs": [{
+                    "_name": "Built-in Liquid Retina Display",
+                    "spdisplays_displayID": "12345",
+                    "spdisplays_display_type": "spdisplays_builtin",
+                    "spdisplays_pixels": "2560 x 1664",
+                    "spdisplays_refresh_rate": "60 Hz",
+                    "spdisplays_online": "spdisplays_yes",
+                }, {
+                    "_name": "External Monitor",
+                    "spdisplays_displayID": "67890",
+                    "spdisplays_connection_type": "spdisplays_displayport",
+                    "spdisplays_resolution": "1920 x 1080",
+                    "spdisplays_refresh_rate": "144 Hz",
+                }]
+            }]
+        }],
+    )
+    displays = adapter._collect_displays()
+    assert len(displays) == 2
+    assert displays[0].type == darwin.DisplayType.BUILTIN
+    assert (displays[0].width_px, displays[0].height_px) == (2560, 1664)
+    assert displays[1].type == darwin.DisplayType.EXTERNAL
+    assert displays[1].refresh_rate_hz == 144.0
+
+
+def test_storage_discovery_uses_diskutil_metadata(monkeypatch):
+    listing = {"WholeDisks": ["disk0", "disk2"]}
+    info = {
+        "disk0": {
+            "DeviceIdentifier": "disk0", "TotalSize": 512000,
+            "MediaName": "APPLE SSD", "BusProtocol": "Apple Fabric",
+            "SolidState": True, "DeviceLocation": "Internal",
+        },
+        "disk2": {
+            "DeviceIdentifier": "disk2", "TotalSize": 1000000,
+            "MediaName": "USB External", "BusProtocol": "USB",
+            "SolidState": True, "DeviceLocation": "External",
+        },
+    }
+    def fake_run(args, **kwargs):
+        if args[1:3] == ["list", "-plist"]:
+            payload = listing
+        else:
+            payload = info[args[-1]]
+        return SimpleNamespace(returncode=0, stdout=plistlib.dumps(payload).decode("utf-8"))
+    monkeypatch.setattr(darwin.subprocess, "run", fake_run)
+
+    devices = darwin.DarwinHardwareAdapter()._collect_storage()
+    assert len(devices) == 2
+    assert devices[0].type == darwin.StorageType.SSD
+    assert devices[1].type == darwin.StorageType.USB
+    assert devices[1].size_bytes == 1000000
