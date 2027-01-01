@@ -953,6 +953,7 @@ if __name__ == "__main__":
 
 
 
+@unittest.skipUnless(platform.system() == "Windows", "Windows PDH counters require Windows")
 def test_windows_gpu_counter_aggregates_process_scoped_engine_instances():
     from nativerelay.hardware.platform.windows import _WindowsGpuCounter
     values = [
@@ -963,6 +964,7 @@ def test_windows_gpu_counter_aggregates_process_scoped_engine_instances():
     assert _WindowsGpuCounter._aggregate(values) == 55.0
 
 
+@unittest.skipUnless(platform.system() == "Windows", "Windows PDH counters require Windows")
 def test_windows_gpu_counter_clamps_engine_aggregation():
     from nativerelay.hardware.platform.windows import _WindowsGpuCounter
     values = [

@@ -43,7 +43,8 @@ class MacOSPrivacyTests(unittest.TestCase):
             length._obj.value = 4
             return 0
         def process_info(pid, _flavor, _ext, out, size):
-            info = _PROC_BSDINFO.from_address(out.value if hasattr(out, "value") else out)
+            import ctypes
+            info = ctypes.cast(out, ctypes.POINTER(_PROC_BSDINFO)).contents
             info.pbi_pid = pid
             info.pbi_uid = os.getuid()
             info.pbi_start_tvsec = 123
@@ -51,7 +52,7 @@ class MacOSPrivacyTests(unittest.TestCase):
             return size
         def process_path(_pid, buffer, _size):
             import ctypes
-            value = b"/bin/sh\\0"
+            value = b"/bin/sh\0"
             ctypes.memmove(buffer, value, len(value))
             return len(value) - 1
         libc.getpeereid.side_effect = peer_credentials
