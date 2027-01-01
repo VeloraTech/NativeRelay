@@ -448,7 +448,7 @@ class DarwinHardwareAdapter(HardwareAdapter):
                 if identity in seen:
                     continue
                 seen.add(identity)
-                vram = self._parse_vram(item.get("spdisplays_vram") or item.get("spdisplays_vram_shared"))
+                vram = self._parse_vram(item.get("spdisplays_vram"))
                 driver = item.get("spdisplays_driver")
                 devices.append(GpuDevice(
                     vendor=vendor, model=model.strip(), vram_bytes=vram,
@@ -501,22 +501,26 @@ class DarwinHardwareAdapter(HardwareAdapter):
             result = None
         if result and result.returncode == 0:
             output = result.stdout
-            # Parse "Now drawing from 'AC Power'" or "Now drawing from 'Battery Power'"
             if "AC Power" in output:
                 ac_present = True
             elif "Battery Power" in output:
                 ac_present = False
-            # Parse charge percentage
-            import re
-            pct_match = re.search(r"(\d+)%;", output)
-            charge_pct = float(pct_match.group(1)) if pct_match else None
-            charging = "charging" in output.lower()
-            battery = BatteryInfo(
-                present=True,
-                charging=charging,
-                charge_percent=charge_pct,
-                availability=Availability.AVAILABLE,
-            )
+            lower_output = output.casefold()
+            if "no batteries available" in lower_output or "no battery" in lower_output:
+                battery = BatteryInfo(
+                    present=False,
+                    availability=Availability.NOT_APPLICABLE,
+                )
+            else:
+                pct_match = re.search(r"(\\d+(?:\\.\\d+)?)%;", output)
+                charge_pct = float(pct_match.group(1)) if pct_match else None
+                charging = bool(re.search(r";\\s*charging\\b", lower_output))
+                battery = BatteryInfo(
+                    present=True,
+                    charging=charging,
+                    charge_percent=charge_pct,
+                    availability=Availability.AVAILABLE,
+                )
         source = PowerSource.AC if ac_present is True else (
             PowerSource.BATTERY if ac_present is False else PowerSource.UNKNOWN)
         return PowerInfo(
