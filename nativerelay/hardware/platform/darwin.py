@@ -12,7 +12,6 @@ import platform
 import plistlib
 import re
 import subprocess
-from ctypes import util
 
 from ...metrics import CpuUsageSampler, DiskIoSampler, NetworkIoSampler
 
@@ -36,7 +35,6 @@ from ..models import (
 )
 from .base import HardwareAdapter
 
-libc = ctypes.CDLL(util.find_library("c") or "libc.dylib", use_errno=True)
 
 
 class DarwinHardwareAdapter(HardwareAdapter):
