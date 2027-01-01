@@ -18,7 +18,7 @@ The macOS FSEvents collector is implemented but has not yet been verified on a p
 
 ## Hardware information
 
-The separate hardware API has adapters for Windows, Linux and macOS. The macOS adapter now reads CPU utilization using Mach processor counters, obtains memory page size from `vm_stat`, and reads battery state with `pmset`. Disk/network throughput and temperature remain explicitly unsupported on macOS. These changes have automated coverage but macOS hardware collection has not been physically verified.
+The separate hardware API has adapters for Windows, Linux and macOS. The macOS adapter reads CPU utilization using Mach processor counters, obtains memory page size from `vm_stat`, reads battery state with `pmset`, gathers physical disk byte counters from I/O Registry statistics, and gathers network byte counters from BSD `netstat` interface statistics. Storage identification uses `diskutil`; GPU and active-display identification use structured `system_profiler` output. Disk and network rates require an initial baseline sample. GPU utilization and temperature are not exposed: no stable general-purpose unprivileged public sensor interface is available across the supported Mac hardware, and NativeRelay does not use private APIs or guess readings. Automated tests cover parsing and metric behavior, but macOS hardware collection has not been physically verified.
 
 - Windows 10 hardware readings have been checked on a physical device.
 - Linux hardware code has automated test coverage; a separate physical Linux device check is still needed.
