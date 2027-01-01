@@ -78,6 +78,8 @@ def test_resource_snapshot_reports_unsupported_metrics_explicitly(monkeypatch):
         lambda: PowerInfo(source=PowerSource.UNKNOWN, availability=Availability.UNAVAILABLE),
     )
     monkeypatch.setattr(adapter, "_collect_cpu_usage", lambda: 25.0)
+    monkeypatch.setattr(adapter, "_collect_disk_io", lambda: (None, None))
+    monkeypatch.setattr(adapter, "_collect_network_io", lambda: (None, None))
 
     snapshot = adapter.get_resource_snapshot()
 
@@ -220,3 +222,42 @@ def test_storage_discovery_uses_diskutil_metadata(monkeypatch):
     assert devices[0].type == darwin.StorageType.SSD
     assert devices[1].type == darwin.StorageType.USB
     assert devices[1].size_bytes == 1000000
+
+
+def test_resource_snapshot_includes_disk_and_network_rates(monkeypatch):
+    adapter = darwin.DarwinHardwareAdapter()
+    monkeypatch.setattr(
+        adapter, "_collect_memory",
+        lambda: MemoryInfo(total_bytes=1000, available_bytes=400, usage_percent=60.0),
+    )
+    monkeypatch.setattr(
+        adapter, "_collect_power",
+        lambda: PowerInfo(source=PowerSource.UNKNOWN, availability=Availability.UNAVAILABLE),
+    )
+    monkeypatch.setattr(adapter, "_collect_cpu_usage", lambda: 10.0)
+    monkeypatch.setattr(adapter, "_collect_disk_io", lambda: (120.5, 45.25))
+    monkeypatch.setattr(adapter, "_collect_network_io", lambda: (800.0, 300.0))
+
+    snapshot = adapter.get_resource_snapshot()
+
+    assert snapshot.disk_read_bytes_per_sec == 120.5
+    assert snapshot.disk_write_bytes_per_sec == 45.25
+    assert snapshot.network_recv_bytes_per_sec == 800.0
+    assert snapshot.network_sent_bytes_per_sec == 300.0
+    assert snapshot.metric_availability["disk_read_bytes_per_sec"] == Availability.AVAILABLE
+    assert snapshot.metric_availability["network_sent_bytes_per_sec"] == Availability.AVAILABLE
+
+
+def test_batteryless_mac_is_not_reported_as_a_battery(monkeypatch):
+    monkeypatch.setattr(
+        darwin.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(
+            returncode=0, stdout="Now drawing from 'AC Power'\nNo batteries available.\n"
+        ),
+    )
+    power = darwin.DarwinHardwareAdapter()._collect_power()
+    assert power.ac_present is True
+    assert power.battery is not None
+    assert power.battery.present is False
+    assert power.battery.availability == Availability.NOT_APPLICABLE
