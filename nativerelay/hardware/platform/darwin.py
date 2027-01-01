@@ -554,6 +554,10 @@ class DarwinHardwareAdapter(HardwareAdapter):
             3: ThermalState.CRITICAL,
         }.get(raw, ThermalState.UNKNOWN)
 
+    def _collect_gpu_utilization(self) -> float | None:
+        """No supported public unprivileged macOS system-wide GPU-load counter."""
+        return None
+
     def _collect_thermal_state(self) -> ThermalState | None:
         """Read system thermal pressure through Foundation's public API.
 
