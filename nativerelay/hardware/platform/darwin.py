@@ -579,7 +579,6 @@ class DarwinHardwareAdapter(HardwareAdapter):
                 size = 0
             model = info.get("MediaName") or info.get("DeviceModel") or info.get("IORegistryEntryName")
             protocol = str(info.get("BusProtocol") or info.get("DeviceProtocol") or "").casefold()
-            location = str(info.get("DeviceLocation") or "").casefold()
             solid_state = info.get("SolidState")
             if "usb" in protocol:
                 storage_type = StorageType.USB
