@@ -49,3 +49,12 @@ The watch command prints repeated resource snapshots. Use \`--json\` for machine
 Hardware collection is local. The hardware profile does not include serial numbers, usernames, MAC addresses or raw IP addresses. Network identity is a separate opt-in API; raw disclosure requires its own approval.
 
 Windows, Linux and macOS have hardware adapters. On macOS, CPU utilization is sampled through native Mach host processor counters; the first sample establishes a baseline and therefore has no CPU percentage yet. Memory availability uses the page size reported by `vm_stat` rather than assuming 4 KiB pages. Battery state is read through `pmset`, with battery-less Macs represented as not applicable. Disk throughput uses cumulative physical-device byte statistics from the I/O Registry, and network throughput uses BSD interface byte counters; both require a baseline sample before rates are available. Storage identification uses `diskutil` whole-disk metadata, and GPU/display identification uses structured `system_profiler` records. The adapter exposes system thermal pressure through the public Foundation API, but not an exact CPU/GPU temperature. GPU utilization remains unsupported because there is no stable, general-purpose public unprivileged API across supported Mac hardware. NativeRelay does not invoke private APIs or privileged `powermetrics`. The adapter has automated tests on GitHub-hosted macOS Intel and Apple Silicon runners, but hosted CI is not a substitute for a physical-device check across real Mac models. See [platform support](platform-support.md) for the current verification summary.
+
+
+## GPU utilization
+
+\`ResourceSnapshot.gpu_utilization_percent\` reports the busiest discovered GPU engine/device rather than summing percentages across independent engines.
+
+- Windows: native PDH/WDDM GPU Engine counters, aggregating process-scoped instances by physical engine.
+- Linux: AMD \`gpu_busy_percent\`, Intel DRM cumulative engine-busy counters, and an optional NVIDIA \`nvidia-smi\` query fallback. The first Intel sample establishes a baseline.
+- macOS: explicitly unsupported. Public Metal APIs expose workload/device counters to participating applications, not a stable system-wide utilization metric. NativeRelay does not use private IOAccelerator properties or privileged \`powermetrics\`.

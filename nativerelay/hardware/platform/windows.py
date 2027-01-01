@@ -10,6 +10,7 @@ import json
 import os
 import platform
 import subprocess
+import re
 import winreg
 from ...metrics import (
     CpuUsageSampler, NetworkIoSampler, sum_windows_physical_disk_rates,
@@ -310,6 +311,103 @@ class _WindowsThermalCounter:
             self._query = wintypes.HANDLE()
 
 
+class _WindowsGpuCounter:
+    """Persistent PDH sampler for WDDM GPU Engine utilization counters."""
+
+    _PATH = r"\GPU Engine(*)\Utilization Percentage"
+
+    def __init__(self):
+        self._query = wintypes.HANDLE()
+        self._counters = []
+        self.available = False
+        self._primed = False
+        try:
+            if pdh.PdhOpenQueryW(None, 0, ctypes.byref(self._query)) != 0:
+                return
+            wildcard = wintypes.HANDLE()
+            if pdh.PdhAddEnglishCounterW(
+                self._query, self._PATH, 0, ctypes.byref(wildcard)
+            ) != 0:
+                self.close()
+                return
+            size = wintypes.DWORD(0)
+            status = pdh.PdhGetCounterInfoW(wildcard, False, ctypes.byref(size), None)
+            if status != PDH_MORE_DATA or size.value <= 0:
+                self.close()
+                return
+            buffer = ctypes.create_string_buffer(size.value)
+            info = ctypes.cast(buffer, ctypes.POINTER(_PDH_COUNTER_INFO_HEADER_W))
+            if pdh.PdhGetCounterInfoW(wildcard, False, ctypes.byref(size), info) != 0:
+                self.close()
+                return
+            localized = ctypes.wstring_at(info.contents.szFullPath)
+            path_size = wintypes.DWORD(0)
+            status = pdh.PdhExpandWildCardPathW(
+                None, localized, None, ctypes.byref(path_size), 0)
+            if status != PDH_MORE_DATA or path_size.value <= 0:
+                self.close()
+                return
+            paths_buffer = ctypes.create_unicode_buffer(path_size.value)
+            if pdh.PdhExpandWildCardPathW(
+                None, localized, paths_buffer, ctypes.byref(path_size), 0) != 0:
+                self.close()
+                return
+            paths = [p for p in paths_buffer[:path_size.value].split(chr(0)) if p]
+            for path in paths:
+                counter = wintypes.HANDLE()
+                if pdh.PdhAddCounterW(
+                    self._query, path, 0, ctypes.byref(counter)
+                ) == 0:
+                    match = re.search(
+                        r"GPU Engine\((.+)\)\\Utilization Percentage$", path, re.IGNORECASE)
+                    self._counters.append((match.group(1) if match else path, counter))
+            self.available = bool(self._counters)
+            if not self.available:
+                self.close()
+        except (AttributeError, OSError, TypeError, ValueError):
+            self.close()
+
+    @staticmethod
+    def _aggregate(values):
+        grouped = {}
+        for instance, value in values:
+            match = re.search(
+                r"(luid_.+?_phys_\d+_eng_\d+)", instance, re.IGNORECASE)
+            key = match.group(1).casefold() if match else instance.casefold()
+            grouped[key] = grouped.get(key, 0.0) + value
+        return round(min(100.0, max(grouped.values())), 2) if grouped else None
+
+    def sample(self):
+        if not self.available or pdh.PdhCollectQueryData(self._query) != 0:
+            return None
+        if not self._primed:
+            self._primed = True
+            return None
+        values = []
+        for instance, counter in self._counters:
+            formatted = _PDH_FMT_COUNTERVALUE()
+            status = pdh.PdhGetFormattedCounterValue(
+                counter, PDH_FMT_DOUBLE, None, ctypes.byref(formatted))
+            if status != 0 or formatted.CStatus not in (
+                PDH_CSTATUS_VALID_DATA, PDH_CSTATUS_NEW_DATA):
+                continue
+            value = float(formatted.value.double_value)
+            if 0 <= value <= 100:
+                values.append((instance, value))
+        return self._aggregate(values)
+
+    def close(self):
+        self.available = False
+        self._counters.clear()
+        if self._query:
+            try:
+                pdh.PdhCloseQuery(self._query)
+            except (AttributeError, OSError):
+                pass
+            self._query = wintypes.HANDLE()
+
+
+
 
 class _FILETIME(ctypes.Structure):
     _fields_ = [("dwLowDateTime", wintypes.DWORD), ("dwHighDateTime", wintypes.DWORD)]
@@ -425,6 +523,7 @@ class WindowsHardwareAdapter(HardwareAdapter):
         self._network_sampler = NetworkIoSampler()
         self._disk_counter = _WindowsDiskCounter()
         self._thermal_counter = _WindowsThermalCounter()
+        self._gpu_counter = _WindowsGpuCounter()
         self._thermal_cache = None
         self._thermal_cache_at = 0.0
 
@@ -458,6 +557,7 @@ class WindowsHardwareAdapter(HardwareAdapter):
         cpu_usage = self._collect_cpu_usage()
         disk_read, disk_write = self._collect_disk_io()
         network_recv, network_sent = self._collect_network_io()
+        gpu_utilization = self._gpu_counter.sample()
         thermal = self._collect_thermal_cached()
         temperature = max(
             (zone.temperature_celsius for zone in thermal
@@ -511,13 +611,18 @@ class WindowsHardwareAdapter(HardwareAdapter):
                 Availability.UNSUPPORTED if not thermal else
                 Availability.UNAVAILABLE
             ),
+            "gpu_utilization_percent": (
+                Availability.AVAILABLE if gpu_utilization is not None else
+                Availability.INITIALIZING if self._gpu_counter.available and not self._gpu_counter._primed
+                else Availability.UNAVAILABLE
+            ),
         }
         snapshot_availability = (
             Availability.AVAILABLE if any(
                 value is not None for value in (
                     cpu_usage, memory_used, memory.usage_percent,
                     battery_charge, battery_charging, disk_read, disk_write,
-                    network_recv, network_sent, temperature,
+                    network_recv, network_sent, temperature, gpu_utilization,
                 )
             ) else Availability.INITIALIZING if any(
                 status == Availability.INITIALIZING
@@ -535,6 +640,7 @@ class WindowsHardwareAdapter(HardwareAdapter):
             battery_charge_percent=battery_charge,
             battery_charging=battery_charging,
             temperature_celsius=temperature,
+            gpu_utilization_percent=gpu_utilization,
             availability=snapshot_availability,
             metric_availability=metric_availability,
         )

@@ -1,0 +1,29 @@
+"""Linux GPU utilization tests using synthetic sysfs counters."""
+from nativerelay.hardware.platform.linux import LinuxHardwareAdapter
+
+
+def test_amd_gpu_busy_percent_is_read_without_privileges(monkeypatch):
+    adapter = LinuxHardwareAdapter()
+    monkeypatch.setattr("nativerelay.hardware.platform.linux.os.listdir",
+                        lambda path: ["card0"] if path == "/sys/class/drm" else [])
+    monkeypatch.setattr(adapter, "_read_first_line",
+                        lambda path: "37" if path.endswith("gpu_busy_percent") else None)
+    monkeypatch.setattr("nativerelay.hardware.platform.linux.shutil.which", lambda _name: None)
+    assert adapter._collect_gpu_utilization() == 37.0
+
+
+def test_intel_engine_busy_uses_delta_over_elapsed_time(monkeypatch):
+    adapter = LinuxHardwareAdapter()
+    values = {"busy": "1000000000"}
+    monkeypatch.setattr("nativerelay.hardware.platform.linux.os.listdir",
+                        lambda path: ["card0"] if path == "/sys/class/drm" else
+                        ["rcs0"] if path.endswith("/engine") else [])
+    monkeypatch.setattr(adapter, "_read_first_line",
+                        lambda path: values["busy"] if path.endswith("/busy") else None)
+    monkeypatch.setattr("nativerelay.hardware.platform.linux.shutil.which", lambda _name: None)
+    clock = iter([1_000_000_000, 2_000_000_000])
+    monkeypatch.setattr("nativerelay.hardware.platform.linux.time.monotonic_ns",
+                        lambda: next(clock))
+    assert adapter._collect_gpu_utilization() is None
+    values["busy"] = "1500000000"
+    assert adapter._collect_gpu_utilization() == 50.0
